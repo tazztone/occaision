@@ -73,6 +73,9 @@ def is_trusted_origin(
 def register_middleware(app: FastAPI, cfg: Settings, auth_token: str) -> None:
     allowed_hosts_set = parse_allowed_hosts(cfg.allowed_hosts)
     allowed_origins_list = parse_allowed_origins(cfg.allowed_origins)
+    for loopback_origin in (f"http://127.0.0.1:{cfg.port}", f"http://localhost:{cfg.port}"):
+        if loopback_origin not in allowed_origins_list:
+            allowed_origins_list.append(loopback_origin)
     allowed_origins_set = set(allowed_origins_list)
 
     @app.middleware("http")
