@@ -146,8 +146,11 @@ class PatchImageModeRequest(BaseModel):
 
 
 class UpdateSystemConfigRequest(BaseModel):
+    ai_provider: Optional[str] = None
     gemini_api_key: Optional[str] = None
     gemini_model: Optional[str] = None
+    openrouter_api_key: Optional[str] = None
+    openrouter_model: Optional[str] = None
     enable_search_grounding: Optional[bool] = None
     eur_to_chf_rate: Optional[float] = None
 
@@ -179,17 +182,32 @@ def create_app(
     cfg = settings or default_settings
     persisted = load_persisted_config(cfg.data_dir)
     if persisted:
+        if "ai_provider" in persisted and "AI_PROVIDER" not in os.environ:
+            cfg.ai_provider = str(persisted["ai_provider"]).lower()
         if "gemini_model" in persisted and "GEMINI_MODEL" not in os.environ:
             cfg.gemini_model = persisted["gemini_model"]
         if "enable_search_grounding" in persisted and "ENABLE_SEARCH_GROUNDING" not in os.environ:
             cfg.enable_search_grounding = persisted["enable_search_grounding"]
         if "gemini_api_key" in persisted and "GEMINI_API_KEY" not in os.environ:
             cfg.gemini_api_key = persisted["gemini_api_key"]
+        if "openrouter_api_key" in persisted and "OPENROUTER_API_KEY" not in os.environ:
+            cfg.openrouter_api_key = persisted["openrouter_api_key"]
+        if "openrouter_model" in persisted and "OPENROUTER_MODEL" not in os.environ:
+            cfg.openrouter_model = persisted["openrouter_model"]
         if "eur_to_chf_rate" in persisted and "EUR_TO_CHF_RATE" not in os.environ:
             try:
                 cfg.eur_to_chf_rate = float(persisted["eur_to_chf_rate"])
             except (ValueError, TypeError):
                 pass
+
+    if (
+        "AI_PROVIDER" not in os.environ
+        and "ai_provider" not in (persisted or {})
+        and cfg.openrouter_api_key
+        and cfg.openrouter_api_key != "your_openrouter_api_key_here"
+        and (not cfg.gemini_api_key or cfg.gemini_api_key == "your_google_ai_studio_api_key_here")
+    ):
+        cfg.ai_provider = "openrouter"
 
     configure_logging(cfg.log_level)
     img_svc = image_service or getattr(draft_store or storage_service, "image_service", None) or ImageService(
@@ -205,6 +223,9 @@ def create_app(
         model_name=cfg.gemini_model,
         enable_search_grounding=cfg.enable_search_grounding,
         eur_to_chf=cfg.eur_to_chf_rate,
+        provider=cfg.ai_provider,
+        openrouter_api_key=cfg.openrouter_api_key,
+        openrouter_model=cfg.openrouter_model,
     )
 
     app = FastAPI(
@@ -422,10 +443,18 @@ def create_app(
     @app.get("/api/health")
     @app.get("/health")
     def health():
+        is_or = (cfg.ai_provider or "gemini").lower() == "openrouter"
+        active_key = cfg.openrouter_api_key if is_or else cfg.gemini_api_key
+        active_model = cfg.openrouter_model if is_or else cfg.gemini_model
         return {
             "status": "ok",
-            "model": cfg.gemini_model,
-            "api_key_configured": bool(cfg.gemini_api_key and cfg.gemini_api_key.strip()),
+            "provider": "openrouter" if is_or else "gemini",
+            "model": active_model,
+            "api_key_configured": bool(
+                active_key
+                and active_key.strip()
+                and active_key.strip() not in ("your_google_ai_studio_api_key_here", "your_openrouter_api_key_here")
+            ),
             "data_dir_writable": os.access(cfg.data_dir, os.W_OK),
             "version": __version__,
         }
@@ -467,13 +496,30 @@ def create_app(
             clean_key = key.strip()
             masked = f"{clean_key[:4]}...{clean_key[-4:]}"
 
+        or_key = cfg.openrouter_api_key or ""
+        has_or_key = bool(
+            or_key
+            and or_key != "your_openrouter_api_key_here"
+            and len(or_key.strip()) > 15
+        )
+        masked_or = ""
+        if has_or_key:
+            clean_or = or_key.strip()
+            masked_or = f"{clean_or[:6]}...{clean_or[-4:]}"
+
         # Auto-upgrade deprecated gemini-2.5-flash / gemini-2.0-flash to gemini-3.8-flash removed: GET is idempotent and read-only
 
         available_models = ai_svc.get_available_models()
+        openrouter_models = ai_svc.get_openrouter_models()
 
         return {
+            "ai_provider": (cfg.ai_provider or "gemini").lower(),
             "gemini_api_key_configured": has_key,
             "gemini_model": cfg.gemini_model,
+            "openrouter_api_key_configured": has_or_key,
+            "openrouter_model": cfg.openrouter_model,
+            "masked_openrouter_key": masked_or,
+            "openrouter_models": openrouter_models,
             "enable_search_grounding": cfg.enable_search_grounding,
             "masked_key": masked,
             "eur_to_chf_rate": cfg.eur_to_chf_rate,
@@ -488,11 +534,32 @@ def create_app(
     def update_system_config(body: UpdateSystemConfigRequest):
         env_updates = {}
         persisted_updates = {}
+        if body.ai_provider:
+            prov = body.ai_provider.strip().lower()
+            if prov in ("gemini", "openrouter"):
+                cfg.ai_provider = prov
+                ai_svc.provider = prov
+                env_updates["AI_PROVIDER"] = prov
+                persisted_updates["ai_provider"] = prov
+
         if body.gemini_model:
             cfg.gemini_model = body.gemini_model
             ai_svc.model_name = body.gemini_model
             env_updates["GEMINI_MODEL"] = cfg.gemini_model
             persisted_updates["gemini_model"] = cfg.gemini_model
+
+        if body.openrouter_model:
+            cfg.openrouter_model = body.openrouter_model.strip()
+            ai_svc.openrouter_model = cfg.openrouter_model
+            env_updates["OPENROUTER_MODEL"] = cfg.openrouter_model
+            persisted_updates["openrouter_model"] = cfg.openrouter_model
+
+        if body.openrouter_api_key is not None and body.openrouter_api_key.strip():
+            new_or_key = body.openrouter_api_key.strip()
+            cfg.openrouter_api_key = new_or_key
+            ai_svc.set_openrouter_api_key(new_or_key, model_name=cfg.openrouter_model)
+            env_updates["OPENROUTER_API_KEY"] = new_or_key
+            persisted_updates["openrouter_api_key"] = new_or_key
 
         if body.enable_search_grounding is not None:
             cfg.enable_search_grounding = body.enable_search_grounding
@@ -817,17 +884,40 @@ def create_app(
                     raise HTTPException(
                         status_code=status.HTTP_429_TOO_MANY_REQUESTS,
                         detail=(
-                            "Google Gemini Quota-Limit erreicht (429 RESOURCE_EXHAUSTED).\n\n"
+                            "KI-Quota-Limit erreicht (429 Rate-Limit).\n\n"
                             "Mögliche Ursachen & Lösungen:\n"
-                            "1. Kurzzeitiges Limit: Warte ca. 1 Minute und klicke erneut auf Analyse (Rate-Limit pro Minute im Free Tier).\n"
-                            "2. Web-Suche deaktivieren: Schalte in den Einstellungen (⚙️) 'Google Search Grounding (Websuche)' aus, da die Live-Suche im Free Tier oft strenger limitiert ist.\n"
-                            "3. Wichtig zum Google One / AI Pro Abo: Ein Google One AI Premium Abo gilt nur für den Consumer-Chat (gemini.google.com), nicht für die Entwickler-API (Google AI Studio). Für unbegrenztes API-Volumen kann auf https://aistudio.google.com ein Pay-As-You-Go Billing-Account hinterlegt werden (für Flash-Modelle fallen meist weniger als 0.001 CHF pro Inserat an)."
+                            "1. Kurzzeitiges Limit: Warte ca. 1 Minute und klicke erneut auf Analyse.\n"
+                            "2. Bei Gemini: Schalte in den Einstellungen (⚙️) 'Google Search Grounding (Websuche)' aus, da die Live-Suche im Free Tier strenger limitiert ist.\n"
+                            "3. Bei OpenRouter (:free): Wechsle ggf. auf ein alternatives Free-Vision-Modell oder versuche es kurz darauf erneut."
                         ),
                     )
-                if "API_KEY_INVALID" in err_str or "API key not valid" in err_str or "API key" in err_str:
+                if "data policy" in err_str.lower() or ("openrouter http 404" in err_str.lower() and "free" in err_str.lower()):
                     raise HTTPException(
                         status_code=status.HTTP_400_BAD_REQUEST,
-                        detail="Ungültiger oder fehlender Google Gemini API-Key. Bitte trage deinen API-Key in den Einstellungen (⚙️) oder in der .env-Datei ein.",
+                        detail=(
+                            "OpenRouter Free-Modell blockiert (404 Data Policy). "
+                            "Bitte aktiviere unter https://openrouter.ai/settings/privacy die Option für Free-Modelle "
+                            "oder wähle ein anderes Modell in den Einstellungen (⚙️)."
+                        ),
+                    )
+                if "not_found" in err_str.lower() or "openrouter http 404" in err_str.lower() or "404 not found" in err_str.lower():
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=(
+                            f"Gewähltes KI-Modell ist nicht verfügbar (404): {err_str}. "
+                            "Bitte wähle ein anderes Modell in den Einstellungen (⚙️)."
+                        ),
+                    )
+                if (
+                    "API_KEY_INVALID" in err_str
+                    or "API key not valid" in err_str
+                    or "API key" in err_str
+                    or "OPENROUTER_API_KEY" in err_str
+                    or "OpenRouter HTTP 401" in err_str
+                ):
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="Ungültiger oder fehlender KI API-Key (OpenRouter/Gemini). Bitte trage deinen API-Key in den Einstellungen (⚙️) oder in der .env-Datei ein.",
                     )
                 raise HTTPException(
                     status_code=status.HTTP_502_BAD_GATEWAY,

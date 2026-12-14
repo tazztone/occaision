@@ -403,32 +403,64 @@
       </div>
       <div class="modal-body">
         <div class="form-group">
-          <label for="cfg-gemini-key">Google Gemini API-Key:</label>
-          <div class="input-with-button">
-            <input type="password" id="cfg-gemini-key" placeholder="AIzaSy..." autocomplete="off" />
-            <button type="button" id="btn-toggle-key" class="btn btn-secondary btn-sm" title="Anzeigen/Verbergen">👁️</button>
-          </div>
-          <span class="field-hint">
-            Kostenlos erhältlich bei <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener">Google AI Studio (aistudio.google.com)</a>.
-          </span>
-          <div id="cfg-key-status" class="key-status-indicator"></div>
-        </div>
-
-        <div class="form-group">
-          <label for="cfg-gemini-model">KI-Modell:</label>
-          <select id="cfg-gemini-model">
-            <option value="gemini-3.8-flash">Gemini 3.8 Flash (Empfohlen)</option>
+          <label for="cfg-ai-provider">KI-Anbieter:</label>
+          <select id="cfg-ai-provider">
+            <option value="openrouter">OpenRouter (z.B. meta/muse-ember-1.1:free)</option>
+            <option value="gemini">Google Gemini (AI Studio)</option>
           </select>
         </div>
 
-        <div class="form-group checkbox-group">
-          <label class="checkbox-label" for="cfg-search-grounding">
-            <input type="checkbox" id="cfg-search-grounding" checked />
-            <span>Google Search Grounding (Live-Websuche nach Neupreisen)</span>
-          </label>
-          <span class="field-hint">
-            Recherchiert aktuelle Neupreise via Google-Suche (Digitec, Idealo etc.). Im Free Tier kann dies zu Quota-Limits (429) führen – bei Bedarf einfach deaktivieren.
-          </span>
+        <div id="cfg-openrouter-section">
+          <div class="form-group">
+            <label for="cfg-openrouter-key">OpenRouter API-Key:</label>
+            <div class="input-with-button">
+              <input type="password" id="cfg-openrouter-key" placeholder="sk-or-v1-..." autocomplete="off" />
+              <button type="button" id="btn-toggle-openrouter-key" class="btn btn-secondary btn-sm" title="Anzeigen/Verbergen">👁️</button>
+            </div>
+            <span class="field-hint">
+              Erhältlich bei <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a>. Für <code>:free</code>-Modelle unter <a href="https://openrouter.ai/settings/privacy" target="_blank" rel="noopener">Privacy</a> Free-Modelle aktivieren.
+            </span>
+            <div id="cfg-openrouter-key-status" class="key-status-indicator"></div>
+          </div>
+
+          <div class="form-group">
+            <label for="cfg-openrouter-model">OpenRouter Modell:</label>
+            <input type="text" id="cfg-openrouter-model" list="cfg-openrouter-models-list" placeholder="meta/muse-ember-1.1:free" />
+            <datalist id="cfg-openrouter-models-list">
+              <option value="meta/muse-ember-1.1:free"></option>
+            </datalist>
+          </div>
+        </div>
+
+        <div id="cfg-gemini-section">
+          <div class="form-group">
+            <label for="cfg-gemini-key">Google Gemini API-Key:</label>
+            <div class="input-with-button">
+              <input type="password" id="cfg-gemini-key" placeholder="AIzaSy..." autocomplete="off" />
+              <button type="button" id="btn-toggle-key" class="btn btn-secondary btn-sm" title="Anzeigen/Verbergen">👁️</button>
+            </div>
+            <span class="field-hint">
+              Kostenlos erhältlich bei <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener">Google AI Studio (aistudio.google.com)</a>.
+            </span>
+            <div id="cfg-key-status" class="key-status-indicator"></div>
+          </div>
+
+          <div class="form-group">
+            <label for="cfg-gemini-model">KI-Modell (Gemini):</label>
+            <select id="cfg-gemini-model">
+              <option value="gemini-3.8-flash">Gemini 3.8 Flash (Empfohlen)</option>
+            </select>
+          </div>
+
+          <div class="form-group checkbox-group">
+            <label class="checkbox-label" for="cfg-search-grounding">
+              <input type="checkbox" id="cfg-search-grounding" checked />
+              <span>Google Search Grounding (Live-Websuche nach Neupreisen)</span>
+            </label>
+            <span class="field-hint">
+              Recherchiert aktuelle Neupreise via Google-Suche (Digitec, Idealo etc.). Im Free Tier kann dies zu Quota-Limits (429) führen – bei Bedarf einfach deaktivieren.
+            </span>
+          </div>
         </div>
 
         <div class="form-group">

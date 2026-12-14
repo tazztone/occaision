@@ -106,6 +106,14 @@ const btnCloseSettings = document.getElementById("btn-close-settings");
 const btnCancelSettings = document.getElementById("btn-cancel-settings");
 const btnSaveSettings = document.getElementById("btn-save-settings");
 const modalBackdrop = document.getElementById("modal-backdrop");
+const cfgAiProvider = document.getElementById("cfg-ai-provider");
+const cfgOpenRouterSection = document.getElementById("cfg-openrouter-section");
+const cfgGeminiSection = document.getElementById("cfg-gemini-section");
+const cfgOpenRouterKey = document.getElementById("cfg-openrouter-key");
+const btnToggleOpenRouterKey = document.getElementById("btn-toggle-openrouter-key");
+const cfgOpenRouterModel = document.getElementById("cfg-openrouter-model");
+const cfgOpenRouterModelsList = document.getElementById("cfg-openrouter-models-list");
+const cfgOpenRouterKeyStatus = document.getElementById("cfg-openrouter-key-status");
 const cfgGeminiKey = document.getElementById("cfg-gemini-key");
 const btnToggleKey = document.getElementById("btn-toggle-key");
 const cfgGeminiModel = document.getElementById("cfg-gemini-model");
@@ -156,6 +164,23 @@ async function loadSystemConfig() {
   try {
     systemConfig = await api.getConfig();
     
+    if (cfgAiProvider && systemConfig.ai_provider) {
+      cfgAiProvider.value = systemConfig.ai_provider;
+    }
+    if (cfgOpenRouterModelsList && Array.isArray(systemConfig.openrouter_models)) {
+      cfgOpenRouterModelsList.replaceChildren();
+      systemConfig.openrouter_models.forEach(m => {
+        const opt = document.createElement("option");
+        opt.value = m.id;
+        opt.textContent = m.label;
+        cfgOpenRouterModelsList.appendChild(opt);
+      });
+    }
+    if (cfgOpenRouterModel) {
+      cfgOpenRouterModel.value = systemConfig.openrouter_model || "meta/muse-ember-1.1:free";
+    }
+    updateProviderVisibility();
+
     // Dynamically populate available models from server
     if (cfgGeminiModel && systemConfig.available_models && systemConfig.available_models.length > 0) {
         cfgGeminiModel.innerHTML = "";
@@ -182,14 +207,34 @@ async function loadSystemConfig() {
   }
 }
 
+function updateProviderVisibility() {
+  const prov = (cfgAiProvider && cfgAiProvider.value) || (systemConfig && systemConfig.ai_provider) || "gemini";
+  if (cfgOpenRouterSection) {
+    cfgOpenRouterSection.classList.toggle("hidden", prov !== "openrouter");
+  }
+  if (cfgGeminiSection) {
+    cfgGeminiSection.classList.toggle("hidden", prov === "openrouter");
+  }
+}
+
 function updateKeyStatusUI() {
-  if (!cfgKeyStatus || !systemConfig) return;
-  if (systemConfig.gemini_api_key_configured) {
-    cfgKeyStatus.textContent = `✓ API-Key aktiv (${systemConfig.masked_key})`;
-    cfgKeyStatus.className = "key-status-indicator ok";
-  } else {
-    cfgKeyStatus.textContent = "⚠️ Kein gültiger API-Key hinterlegt (KI-Analyse benötigt einen Key)";
-    cfgKeyStatus.className = "key-status-indicator warn";
+  if (cfgKeyStatus && systemConfig) {
+    if (systemConfig.gemini_api_key_configured) {
+      cfgKeyStatus.textContent = `✓ API-Key aktiv (${systemConfig.masked_key})`;
+      cfgKeyStatus.className = "key-status-indicator ok";
+    } else {
+      cfgKeyStatus.textContent = "⚠️ Kein gültiger API-Key hinterlegt (KI-Analyse benötigt einen Key)";
+      cfgKeyStatus.className = "key-status-indicator warn";
+    }
+  }
+  if (cfgOpenRouterKeyStatus && systemConfig) {
+    if (systemConfig.openrouter_api_key_configured) {
+      cfgOpenRouterKeyStatus.textContent = `✓ OpenRouter API-Key aktiv (${systemConfig.masked_openrouter_key})`;
+      cfgOpenRouterKeyStatus.className = "key-status-indicator ok";
+    } else {
+      cfgOpenRouterKeyStatus.textContent = "⚠️ Kein OpenRouter API-Key hinterlegt";
+      cfgOpenRouterKeyStatus.className = "key-status-indicator warn";
+    }
   }
 }
 
@@ -231,6 +276,7 @@ function openSettingsModal() {
   if (!settingsModal) return;
   loadSystemConfig();
   if (cfgGeminiKey) cfgGeminiKey.value = "";
+  if (cfgOpenRouterKey) cfgOpenRouterKey.value = "";
   const enabled = getEnabledPriceSources();
   ALL_PRICE_SOURCES.forEach(src => {
     const cb = document.getElementById(`cfg-src-${src.id}`);
@@ -251,11 +297,15 @@ function closeSettingsModal() {
 }
 
 async function saveSystemConfig() {
-  const newKey = cfgGeminiKey.value.trim();
-  const newModel = cfgGeminiModel.value;
+  const newKey = cfgGeminiKey ? cfgGeminiKey.value.trim() : "";
+  const newModel = cfgGeminiModel ? cfgGeminiModel.value : "";
+  const newOrKey = cfgOpenRouterKey ? cfgOpenRouterKey.value.trim() : "";
+  const newOrModel = cfgOpenRouterModel ? cfgOpenRouterModel.value.trim() : "";
 
   const payload = {
+    ai_provider: cfgAiProvider ? cfgAiProvider.value : "gemini",
     gemini_model: newModel,
+    openrouter_model: newOrModel || "meta/muse-ember-1.1:free",
     enable_search_grounding: cfgSearchGrounding ? cfgSearchGrounding.checked : true,
   };
   if (cfgEurRate) {
@@ -266,6 +316,9 @@ async function saveSystemConfig() {
   }
   if (newKey) {
     payload.gemini_api_key = newKey;
+  }
+  if (newOrKey) {
+    payload.openrouter_api_key = newOrKey;
   }
 
   // Collect enabled sources from checkboxes
@@ -974,6 +1027,14 @@ function setupEventListeners() {
     btnToggleKey.onclick = () => {
       cfgGeminiKey.type = cfgGeminiKey.type === "password" ? "text" : "password";
     };
+  }
+  if (btnToggleOpenRouterKey && cfgOpenRouterKey) {
+    btnToggleOpenRouterKey.onclick = () => {
+      cfgOpenRouterKey.type = cfgOpenRouterKey.type === "password" ? "text" : "password";
+    };
+  }
+  if (cfgAiProvider) {
+    cfgAiProvider.onchange = updateProviderVisibility;
   }
 
   if (btnCreatePairingPin) {

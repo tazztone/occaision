@@ -1,3 +1,4 @@
+import base64
 import json
 import math
 import os
@@ -8,6 +9,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+import httpx
 from google import genai
 from google.genai import types
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -305,6 +307,16 @@ FALLBACK_MODELS: List[Dict[str, str]] = [
 ]
 
 
+OPENROUTER_API_URL = "https://openrouter.ai/api/v1/chat/completions"
+
+OPENROUTER_FALLBACK_MODELS: List[Dict[str, str]] = [
+    {"id": "meta/muse-ember-1.1:free", "label": "Meta Muse Ember 1.1 (Free, Vision)"},
+    {"id": "google/gemma-3-27b-it:free", "label": "Google Gemma 3 27B (Free, Vision)"},
+    {"id": "qwen/qwen2.5-vl-72b-instruct:free", "label": "Qwen 2.5 VL 72B (Free, Vision)"},
+    {"id": "google/gemini-2.5-flash", "label": "Google Gemini 2.5 Flash (OpenRouter)"},
+]
+
+
 class AIService:
     def __init__(
         self,
@@ -312,15 +324,30 @@ class AIService:
         model_name: str = "gemini-3.8-flash",
         enable_search_grounding: bool = True,
         eur_to_chf: float = 0.94,
+        provider: str = "gemini",
+        openrouter_api_key: str = "",
+        openrouter_model: str = "meta/muse-ember-1.1:free",
     ):
         self.api_key = api_key
         self.model_name = model_name
         self.enable_search_grounding = enable_search_grounding
         self.eur_to_chf = eur_to_chf
+        self.provider = (provider or "gemini").lower()
+        self.openrouter_api_key = openrouter_api_key
+        self.openrouter_model = openrouter_model or "meta/muse-ember-1.1:free"
         self._client: Optional[genai.Client] = None
         self._models_cache: Optional[List[Dict[str, str]]] = None
         self._models_cache_time: float = 0.0
         self._models_cache_ttl: float = 3600.0
+
+    def set_openrouter_api_key(self, api_key: str, model_name: Optional[str] = None):
+        """Update OpenRouter API key and optionally model name."""
+        self.openrouter_api_key = api_key
+        if model_name:
+            self.openrouter_model = model_name
+
+    def get_openrouter_models(self) -> List[Dict[str, str]]:
+        return list(OPENROUTER_FALLBACK_MODELS)
 
     @property
     def client(self) -> genai.Client:
@@ -384,7 +411,7 @@ class AIService:
                         "tts", "live", "transcribe", "robotics", "embedding",
                         "lyria", "computer-use", "aqa", "banana", "nano",
                         "preview", "gemma", "argon", "omni", "deep-research",
-                        "antigravity", "customtools", "gemini-2.5-flash",
+                        "antigravity", "customtools",
                         "gemini-2.0-flash", "gemini-1.5", "image"
                     ]
                 ):
@@ -453,6 +480,63 @@ class AIService:
             config=config,
         )
         return response.text or ""
+
+    async def _call_openrouter(self, prompt_text: str, image_bytes_list: List[bytes]) -> str:
+        key = (self.openrouter_api_key or "").strip()
+        if not key or key == "your_openrouter_api_key_here":
+            raise ValueError("OPENROUTER_API_KEY missing or invalid")
+
+        user_content: List[Dict[str, Any]] = [{"type": "text", "text": prompt_text}]
+        for img_bytes in image_bytes_list:
+            b64 = base64.b64encode(img_bytes).decode("ascii")
+            user_content.append(
+                {
+                    "type": "image_url",
+                    "image_url": {"url": f"data:image/jpeg;base64,{b64}"},
+                }
+            )
+
+        payload = {
+            "model": self.openrouter_model,
+            "temperature": 0.2,
+            "messages": [
+                {"role": "system", "content": SYSTEM_INSTRUCTION.strip()},
+                {"role": "user", "content": user_content},
+            ],
+        }
+        headers = {
+            "Authorization": f"Bearer {key}",
+            "Content-Type": "application/json",
+            "HTTP-Referer": "http://127.0.0.1:8000",
+            "X-Title": "OccAIsion",
+        }
+
+        async with httpx.AsyncClient(timeout=85.0) as client:
+            resp = await client.post(OPENROUTER_API_URL, headers=headers, json=payload)
+
+        if resp.status_code >= 400:
+            err_msg = resp.text[:500]
+            try:
+                err_json = resp.json()
+                err_obj = err_json.get("error")
+                if isinstance(err_obj, dict) and err_obj.get("message"):
+                    err_msg = err_obj["message"]
+            except Exception:
+                pass
+            raise RuntimeError(f"OpenRouter HTTP {resp.status_code}: {err_msg}")
+
+        data = resp.json()
+        choices = data.get("choices") or []
+        if not choices:
+            raise ValueError("OpenRouter response contained no choices")
+        content = choices[0].get("message", {}).get("content", "")
+        if isinstance(content, list):
+            return "\n".join(
+                str(part.get("text", ""))
+                for part in content
+                if isinstance(part, dict) and part.get("text")
+            )
+        return str(content or "")
 
     async def analyze_draft(
         self,
@@ -551,28 +635,33 @@ class AIService:
         contents: list = [user_prompt_text]
 
         valid_images = []
+        image_bytes_list: List[bytes] = []
         # Attach image files
         for p in image_paths:
             if p.exists():
                 try:
                     img_bytes = p.read_bytes()
+                    image_bytes_list.append(img_bytes)
                     part = types.Part.from_bytes(data=img_bytes, mime_type="image/jpeg")
                     contents.append(part)
                     valid_images.append(f"{p.name} ({len(img_bytes) / 1024:.1f} KB)")
                 except Exception as e:
                     logger.warning(f"Failed to read image {p}: {e}")
 
-        effective_grounding = self.enable_search_grounding and not has_extension_prices
+        is_openrouter = self.provider == "openrouter"
+        active_model = self.openrouter_model if is_openrouter else self.model_name
+        effective_grounding = (not is_openrouter) and self.enable_search_grounding and not has_extension_prices
         config = self.get_generate_config(force_disable_grounding=has_extension_prices)
 
         logger.info(
-            f"[AIService] Sende Anfrage an Gemini (Modell: {self.model_name}, Bilder: {len(valid_images)}, "
+            f"[AIService] Sende Anfrage an {'OpenRouter' if is_openrouter else 'Gemini'} "
+            f"(Modell: {active_model}, Bilder: {len(valid_images)}, "
             f"Search Grounding: {effective_grounding}, Extension-Preise: {has_extension_prices})..."
         )
 
         logger.debug("=" * 70)
         logger.debug("--- [GEMINI AI PROMPT DEBUG START] ---")
-        logger.debug(f"Modell: {self.model_name}")
+        logger.debug(f"Provider: {self.provider} | Modell: {active_model}")
         logger.debug(f"Search Grounding aktiv: {effective_grounding} (Extension-Preise: {has_extension_prices})")
         logger.debug(f"Bilder ({len(valid_images)}): {', '.join(valid_images) if valid_images else 'keine'}")
         logger.debug(f"\n[SYSTEM INSTRUCTION]:\n{SYSTEM_INSTRUCTION.strip()}")
@@ -580,7 +669,10 @@ class AIService:
         logger.debug("--- [GEMINI AI PROMPT DEBUG END] ---")
         logger.debug("=" * 70)
 
-        raw_text = await self._call_gemini(contents=contents, config=config)
+        if is_openrouter:
+            raw_text = await self._call_openrouter(prompt_text=user_prompt_text, image_bytes_list=image_bytes_list)
+        else:
+            raw_text = await self._call_gemini(contents=contents, config=config)
 
         logger.info(f"[AIService] Antwort von Gemini erhalten ({len(raw_text)} Zeichen).")
         logger.debug("=" * 70)
