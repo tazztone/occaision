@@ -163,16 +163,56 @@ def test_storage_corruption_safety(temp_data_dir: Path):
     storage = StorageService(data_dir=temp_data_dir)
     storage.create_draft(user_notes="Important Data")
 
-    # Corrupt drafts.json
-    drafts_file = temp_data_dir / "drafts.json"
-    drafts_file.write_text("{ corrupt json: invalid ...", encoding="utf-8")
+    # Corrupt SQLite database
+    db_file = temp_data_dir / "occaision.db"
+    db_file.write_bytes(b"not a valid sqlite database header")
 
-    # Reading corrupt file must raise StorageCorruptedError and preserve backup
+    # Reading corrupt DB must raise StorageCorruptedError and preserve backup
     with pytest.raises(StorageCorruptedError):
         storage.list_drafts()
 
-    backup_files = list(temp_data_dir.glob("drafts.json.corrupt.*"))
-    assert len(backup_files) >= 1, "Must create backup of corrupted drafts.json"
+    backup_files = list(temp_data_dir.glob("occaision.db.corrupt.*"))
+    assert len(backup_files) >= 1, "Must create backup of corrupted occaision.db"
+
+
+def test_legacy_json_auto_migration_and_corrupt_legacy_safety(tmp_path: Path):
+    from backend.storage import StorageCorruptedError, StorageService
+
+    # 1. Valid legacy drafts.json + settings.json auto-migrates to SQLite
+    clean_dir = tmp_path / "legacy_clean"
+    clean_dir.mkdir()
+    (clean_dir / "drafts.json").write_text(
+        json.dumps([
+            {
+                "id": "draft_legacy_1",
+                "created_at": "2026-01-01T00:00:00+00:00",
+                "updated_at": "2026-01-01T00:00:00+00:00",
+                "user_notes": "Migrated from JSON",
+            }
+        ]),
+        encoding="utf-8",
+    )
+    (clean_dir / "settings.json").write_text(
+        json.dumps({"default_offer_type": "fixed_price", "keep_tabs_open_after_search": True}),
+        encoding="utf-8",
+    )
+
+    store = StorageService(data_dir=clean_dir)
+    drafts = store.list_drafts()
+    assert len(drafts) == 1
+    assert drafts[0].id == "draft_legacy_1"
+    assert drafts[0].user_notes == "Migrated from JSON"
+    assert store.get_settings().keep_tabs_open_after_search is True
+    assert (clean_dir / "occaision.db").exists()
+    assert (clean_dir / "drafts.json.migrated.bak").exists()
+
+    # 2. Corrupt legacy drafts.json raises StorageCorruptedError and creates backup
+    corrupt_dir = tmp_path / "legacy_corrupt"
+    corrupt_dir.mkdir()
+    (corrupt_dir / "drafts.json").write_text("{ corrupt json: invalid ...", encoding="utf-8")
+    with pytest.raises(StorageCorruptedError):
+        StorageService(data_dir=corrupt_dir)
+    assert len(list(corrupt_dir.glob("drafts.json.corrupt.*"))) >= 1
 
 
 def test_analyze_does_not_resurrect_deleted_draft(temp_data_dir: Path):
@@ -395,9 +435,9 @@ def test_storage_corrupted_exception_handler(temp_data_dir: Path):
         image_service=image_service,
     )
 
-    # Corrupt the drafts.json file with non-JSON bytes
-    drafts_file = temp_data_dir / "drafts.json"
-    drafts_file.write_text("CORRUPTED_JSON_DATA{{{", encoding="utf-8")
+    # Corrupt the occaision.db SQLite file
+    db_file = temp_data_dir / "occaision.db"
+    db_file.write_bytes(b"CORRUPTED_SQLITE_DATA{{{")
 
     client = TestClient(app)
     res = client.get("/api/drafts")
@@ -407,7 +447,7 @@ def test_storage_corrupted_exception_handler(temp_data_dir: Path):
     assert "Speicherdatei beschädigt" in data.get("detail", "")
 
     # Assert automatic backup file was created
-    backups = list(temp_data_dir.glob("drafts.json.corrupt.*"))
+    backups = list(temp_data_dir.glob("occaision.db.corrupt.*"))
     assert len(backups) >= 1
 
 

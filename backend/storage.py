@@ -1,13 +1,15 @@
 import hashlib
 import json
 import shutil
+import sqlite3
 import tempfile
 import threading
 import uuid
 import zipfile
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from backend import __version__
 from backend.config import get_logger
@@ -58,6 +60,7 @@ class DraftStore:
         self.images_dir = self.data_dir / "images"
         self.images_dir.mkdir(parents=True, exist_ok=True)
 
+        self.db_file = self.data_dir / "occaision.db"
         self.drafts_file = self.data_dir / "drafts.json"
         self.settings_file = self.data_dir / "settings.json"
         self._lock = threading.RLock()
@@ -68,51 +71,164 @@ class DraftStore:
             from backend.services.image_service import ImageService
             self.image_service = ImageService(data_dir=self.data_dir)
 
-        if not self.drafts_file.exists():
-            self._write_json_atomic(self.drafts_file, [])
-        if not self.settings_file.exists():
-            default_settings = PresetSettings()
-            self._write_json_atomic(self.settings_file, default_settings.model_dump())
+        db_existed = self.db_file.exists() and self.db_file.stat().st_size > 0
+        self._init_schema()
+        if not db_existed:
+            self._migrate_legacy_json()
 
-    def _write_json_atomic(self, file_path: Path, data: any) -> None:
-        file_path.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile("w", dir=str(file_path.parent), delete=False, encoding="utf-8") as tf:
-            json.dump(data, tf, indent=2, ensure_ascii=False)
-            temp_name = tf.name
-        Path(temp_name).replace(file_path)
+    def _backup_corrupt_file(self, file_path: Path, err: Exception) -> None:
+        now_str = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
+        backup_path = self.data_dir / f"{file_path.name}.corrupt.{now_str}"
+        try:
+            if file_path.exists():
+                shutil.copy2(file_path, backup_path)
+                logger.error(f"[Storage] Corrupt {file_path.name} backed up to {backup_path}: {err}")
+        except Exception as copy_err:
+            logger.error(f"[Storage] Failed to back up corrupt {file_path.name}: {copy_err}")
+
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        conn: Optional[sqlite3.Connection] = None
+        try:
+            conn = sqlite3.connect(str(self.db_file), timeout=5.0)
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA busy_timeout=5000")
+            yield conn
+            conn.commit()
+        except sqlite3.DatabaseError as e:
+            if conn is not None:
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+            self._backup_corrupt_file(self.db_file, e)
+            raise StorageCorruptedError(f"Corrupted database {self.db_file.name}: {e}") from e
+        except Exception:
+            if conn is not None:
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+            raise
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+
+    def _init_schema(self) -> None:
+        with self._lock:
+            with self._connect() as conn:
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS drafts (
+                        id TEXT PRIMARY KEY,
+                        status TEXT NOT NULL,
+                        revision INTEGER NOT NULL DEFAULT 1,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL,
+                        payload_json TEXT NOT NULL
+                    )
+                    """
+                )
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS kv_store (
+                        key TEXT PRIMARY KEY,
+                        value_json TEXT NOT NULL
+                    )
+                    """
+                )
+                row = conn.execute("SELECT value_json FROM kv_store WHERE key = 'settings'").fetchone()
+                if row is None:
+                    default_settings = PresetSettings()
+                    conn.execute(
+                        "INSERT INTO kv_store (key, value_json) VALUES ('settings', ?)",
+                        (json.dumps(default_settings.model_dump(), ensure_ascii=False),),
+                    )
+
+    def _migrate_legacy_json(self) -> None:
+        """One-time automatic migration from legacy drafts.json & settings.json into SQLite."""
+        with self._lock:
+            if self.drafts_file.exists():
+                try:
+                    raw_drafts = json.loads(self.drafts_file.read_text(encoding="utf-8"))
+                except json.JSONDecodeError as e:
+                    self._backup_corrupt_file(self.drafts_file, e)
+                    raise StorageCorruptedError(f"Corrupted legacy drafts.json: {e}") from e
+
+                if isinstance(raw_drafts, list):
+                    with self._connect() as conn:
+                        for item in raw_drafts:
+                            draft = Draft.model_validate(item)
+                            conn.execute(
+                                """
+                                INSERT OR REPLACE INTO drafts
+                                (id, status, revision, created_at, updated_at, payload_json)
+                                VALUES (?, ?, ?, ?, ?, ?)
+                                """,
+                                (
+                                    draft.id,
+                                    draft.status.value,
+                                    draft.revision,
+                                    draft.created_at,
+                                    draft.updated_at,
+                                    json.dumps(draft.model_dump(), ensure_ascii=False),
+                                ),
+                            )
+                try:
+                    self.drafts_file.replace(self.data_dir / "drafts.json.migrated.bak")
+                except OSError:
+                    pass
+
+            if self.settings_file.exists():
+                try:
+                    raw_settings = json.loads(self.settings_file.read_text(encoding="utf-8"))
+                    valid_settings = PresetSettings.model_validate(raw_settings)
+                    with self._connect() as conn:
+                        conn.execute(
+                            "INSERT OR REPLACE INTO kv_store (key, value_json) VALUES ('settings', ?)",
+                            (json.dumps(valid_settings.model_dump(), ensure_ascii=False),),
+                        )
+                    self.settings_file.replace(self.data_dir / "settings.json.migrated.bak")
+                except Exception as e:
+                    logger.warning(f"[Storage] Skipping invalid legacy settings.json during migration: {e}")
 
     def get_settings(self) -> PresetSettings:
         with self._lock:
-            if not self.settings_file.exists():
-                settings = PresetSettings()
-                self._write_json_atomic(self.settings_file, settings.model_dump())
-                return settings
-            with open(self.settings_file, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            return PresetSettings.model_validate(data)
+            with self._connect() as conn:
+                row = conn.execute("SELECT value_json FROM kv_store WHERE key = 'settings'").fetchone()
+                if row is None:
+                    settings = PresetSettings()
+                    conn.execute(
+                        "INSERT OR REPLACE INTO kv_store (key, value_json) VALUES ('settings', ?)",
+                        (json.dumps(settings.model_dump(), ensure_ascii=False),),
+                    )
+                    return settings
+                return PresetSettings.model_validate(json.loads(row["value_json"]))
 
     def update_settings(self, settings: PresetSettings) -> PresetSettings:
         with self._lock:
-            self._write_json_atomic(self.settings_file, settings.model_dump())
+            with self._connect() as conn:
+                conn.execute(
+                    "INSERT OR REPLACE INTO kv_store (key, value_json) VALUES ('settings', ?)",
+                    (json.dumps(settings.model_dump(), ensure_ascii=False),),
+                )
             return settings
 
     def _load_drafts_raw(self) -> List[Dict]:
-        if not self.drafts_file.exists():
-            return []
-        try:
-            with open(self.drafts_file, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except json.JSONDecodeError as e:
-            now_str = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
-            backup_path = self.data_dir / f"drafts.json.corrupt.{now_str}"
-            try:
-                shutil.copy2(self.drafts_file, backup_path)
-                logger.error(f"[Storage] Corrupt drafts.json backed up to {backup_path}: {e}")
-            except Exception as copy_err:
-                logger.error(f"[Storage] Failed to back up corrupt drafts.json: {copy_err}")
-            raise StorageCorruptedError(f"Corrupted drafts.json: {e}") from e
-        except FileNotFoundError:
-            return []
+        with self._connect() as conn:
+            rows = conn.execute("SELECT payload_json FROM drafts ORDER BY updated_at DESC").fetchall()
+            result = []
+            for row in rows:
+                try:
+                    result.append(json.loads(row["payload_json"]))
+                except json.JSONDecodeError as e:
+                    self._backup_corrupt_file(self.db_file, e)
+                    raise StorageCorruptedError(f"Corrupted draft JSON payload: {e}") from e
+            return result
 
     def list_drafts(self) -> List[Draft]:
         with self._lock:
@@ -124,11 +240,11 @@ class DraftStore:
     def get_draft(self, draft_id: str) -> Optional[Draft]:
         validate_identifier(draft_id, "draft_id")
         with self._lock:
-            raw_list = self._load_drafts_raw()
-            for d in raw_list:
-                if d.get("id") == draft_id:
-                    return Draft.model_validate(d)
-            return None
+            with self._connect() as conn:
+                row = conn.execute("SELECT payload_json FROM drafts WHERE id = ?", (draft_id,)).fetchone()
+                if row is None:
+                    return None
+                return Draft.model_validate(json.loads(row["payload_json"]))
 
     def create_draft(self, user_notes: str = "", identified_product: str = "") -> Draft:
         settings = self.get_settings()
@@ -149,9 +265,21 @@ class DraftStore:
         draft.kleinanzeigen.shipping_preset_id = settings.default_de_shipping_preset_id
 
         with self._lock:
-            raw_list = self._load_drafts_raw()
-            raw_list.append(draft.model_dump())
-            self._write_json_atomic(self.drafts_file, raw_list)
+            with self._connect() as conn:
+                conn.execute(
+                    """
+                    INSERT INTO drafts (id, status, revision, created_at, updated_at, payload_json)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        draft.id,
+                        draft.status.value,
+                        draft.revision,
+                        draft.created_at,
+                        draft.updated_at,
+                        json.dumps(draft.model_dump(), ensure_ascii=False),
+                    ),
+                )
         return draft
 
     def update_draft(self, draft: Draft) -> Draft:
@@ -159,87 +287,100 @@ class DraftStore:
         draft.updated_at = datetime.now(timezone.utc).isoformat()
 
         with self._lock:
-            raw_list = self._load_drafts_raw()
-            found_idx = None
-            existing_item = None
-            for idx, item in enumerate(raw_list):
-                if item.get("id") == draft.id:
-                    found_idx = idx
-                    existing_item = item
-                    break
-            if found_idx is None:
-                raise DraftNotFoundError(f"Draft {draft.id} does not exist (cannot update)")
+            with self._connect() as conn:
+                row = conn.execute("SELECT revision FROM drafts WHERE id = ?", (draft.id,)).fetchone()
+                if row is None:
+                    raise DraftNotFoundError(f"Draft {draft.id} does not exist (cannot update)")
 
-            existing_rev = existing_item.get("revision", 1)
-            if draft.revision != existing_rev:
-                raise RevisionConflictError(
-                    f"Conflict updating draft {draft.id}: expected revision {existing_rev}, got {draft.revision}"
+                existing_rev = int(row["revision"])
+                if draft.revision != existing_rev:
+                    raise RevisionConflictError(
+                        f"Conflict updating draft {draft.id}: expected revision {existing_rev}, got {draft.revision}"
+                    )
+
+                draft.revision = existing_rev + 1
+                payload_str = json.dumps(draft.model_dump(), ensure_ascii=False)
+                cur = conn.execute(
+                    """
+                    UPDATE drafts
+                    SET status = ?, revision = ?, updated_at = ?, payload_json = ?
+                    WHERE id = ? AND revision = ?
+                    """,
+                    (
+                        draft.status.value,
+                        draft.revision,
+                        draft.updated_at,
+                        payload_str,
+                        draft.id,
+                        existing_rev,
+                    ),
                 )
-
-            draft.revision = existing_rev + 1
-            raw_list[found_idx] = draft.model_dump()
-            self._write_json_atomic(self.drafts_file, raw_list)
+                if cur.rowcount == 0:
+                    raise RevisionConflictError(f"Concurrent revision conflict updating draft {draft.id}")
         return draft
 
     def update_draft_fields(self, draft_id: str, updates: UpdateDraftRequest) -> Draft:
         validate_identifier(draft_id, "draft_id")
         with self._lock:
-            raw_list = self._load_drafts_raw()
-            found_idx = None
-            existing_item = None
-            for idx, item in enumerate(raw_list):
-                if item.get("id") == draft_id:
-                    found_idx = idx
-                    existing_item = item
-                    break
-            if found_idx is None:
-                raise DraftNotFoundError(f"Draft {draft_id} does not exist (cannot update)")
+            with self._connect() as conn:
+                row = conn.execute("SELECT revision, payload_json FROM drafts WHERE id = ?", (draft_id,)).fetchone()
+                if row is None:
+                    raise DraftNotFoundError(f"Draft {draft_id} does not exist (cannot update)")
 
-            current_draft = Draft.model_validate(existing_item)
-            existing_rev = current_draft.revision
-            if updates.revision is not None and updates.revision != existing_rev:
-                raise RevisionConflictError(
-                    f"Conflict updating draft {draft_id}: expected revision {existing_rev}, got {updates.revision}"
+                current_draft = Draft.model_validate(json.loads(row["payload_json"]))
+                existing_rev = int(row["revision"])
+                if updates.revision is not None and updates.revision != existing_rev:
+                    raise RevisionConflictError(
+                        f"Conflict updating draft {draft_id}: expected revision {existing_rev}, got {updates.revision}"
+                    )
+
+                if updates.user_notes is not None:
+                    current_draft.user_notes = updates.user_notes
+                if updates.identified_product is not None:
+                    current_draft.identified_product = updates.identified_product
+                if updates.status is not None:
+                    current_draft.status = updates.status
+                if updates.missing_photo_hints is not None:
+                    current_draft.missing_photo_hints = updates.missing_photo_hints
+                if updates.price_analysis is not None:
+                    current_draft.price_analysis = updates.price_analysis
+                if updates.ricardo is not None:
+                    current_draft.ricardo = updates.ricardo
+                if updates.tutti is not None:
+                    current_draft.tutti = updates.tutti
+                if updates.ebay_de is not None:
+                    current_draft.ebay_de = updates.ebay_de
+                if updates.kleinanzeigen is not None:
+                    current_draft.kleinanzeigen = updates.kleinanzeigen
+
+                current_draft.updated_at = datetime.now(timezone.utc).isoformat()
+                current_draft.revision = existing_rev + 1
+                payload_str = json.dumps(current_draft.model_dump(), ensure_ascii=False)
+                conn.execute(
+                    """
+                    UPDATE drafts
+                    SET status = ?, revision = ?, updated_at = ?, payload_json = ?
+                    WHERE id = ? AND revision = ?
+                    """,
+                    (
+                        current_draft.status.value,
+                        current_draft.revision,
+                        current_draft.updated_at,
+                        payload_str,
+                        draft_id,
+                        existing_rev,
+                    ),
                 )
-
-            # Apply only user-editable fields
-            if updates.user_notes is not None:
-                current_draft.user_notes = updates.user_notes
-            if updates.identified_product is not None:
-                current_draft.identified_product = updates.identified_product
-            if updates.status is not None:
-                current_draft.status = updates.status
-            if updates.missing_photo_hints is not None:
-                current_draft.missing_photo_hints = updates.missing_photo_hints
-            if updates.price_analysis is not None:
-                current_draft.price_analysis = updates.price_analysis
-            if updates.ricardo is not None:
-                current_draft.ricardo = updates.ricardo
-            if updates.tutti is not None:
-                current_draft.tutti = updates.tutti
-            if updates.ebay_de is not None:
-                current_draft.ebay_de = updates.ebay_de
-            if updates.kleinanzeigen is not None:
-                current_draft.kleinanzeigen = updates.kleinanzeigen
-
-            current_draft.updated_at = datetime.now(timezone.utc).isoformat()
-            current_draft.revision = existing_rev + 1
-
-            raw_list[found_idx] = current_draft.model_dump()
-            self._write_json_atomic(self.drafts_file, raw_list)
         return current_draft
 
     def delete_draft(self, draft_id: str) -> bool:
         validate_identifier(draft_id, "draft_id")
         with self._lock:
-            raw_list = self._load_drafts_raw()
-            initial_len = len(raw_list)
-            raw_list = [d for d in raw_list if d.get("id") != draft_id]
-            if len(raw_list) == initial_len:
-                return False
-            self._write_json_atomic(self.drafts_file, raw_list)
+            with self._connect() as conn:
+                cur = conn.execute("DELETE FROM drafts WHERE id = ?", (draft_id,))
+                if cur.rowcount == 0:
+                    return False
 
-        # Cleanup image folder safely
         draft_img_dir = resolve_safe_path(self.images_dir, draft_id)
         if draft_img_dir.exists() and draft_img_dir.is_dir() and not draft_img_dir.is_symlink():
             shutil.rmtree(draft_img_dir, ignore_errors=True)
@@ -272,7 +413,6 @@ class DraftStore:
                 )
                 processed_images.append(draft_image)
         except Exception as e:
-            # Atomic rollback on any processing or validation failure
             for img in processed_images:
                 try:
                     self.image_service.delete_image(draft_id, img.id)
@@ -318,7 +458,6 @@ class DraftStore:
             if not target_img:
                 raise FileNotFoundError(f"Image {image_id} not found in draft {draft_id}")
 
-        # Pre-generate variant outside write lock
         variant_url = None
         if mode == ImageVariantMode.CUTOUT:
             self.image_service.get_or_create_cutout(draft_id=draft_id, image_id=image_id)
@@ -405,9 +544,7 @@ class DraftStore:
             }
 
     def import_drafts_data(self, data: Dict[str, Any], overwrite: bool = False) -> Dict[str, int]:
-        """Validate and import drafts and settings from a backup payload.
-        If overwrite is False (default), drafts are merged by ID; if True, existing drafts are replaced.
-        """
+        """Validate and import drafts and settings from a backup payload."""
         if not isinstance(data, dict):
             raise ValueError("Ungültiges Import-Format: JSON-Objekt erwartet.")
 
@@ -415,7 +552,6 @@ class DraftStore:
         if not isinstance(raw_imported_drafts, list):
             raise ValueError("Ungültiges Format: 'drafts' muss eine Liste sein.")
 
-        # Validate each draft through Draft model
         validated_drafts: List[Draft] = []
         seen_draft_ids = set()
         for item in raw_imported_drafts:
@@ -438,28 +574,38 @@ class DraftStore:
 
         imported_settings_data = data.get("settings")
         with self._lock:
-            if imported_settings_data and isinstance(imported_settings_data, dict):
-                try:
-                    valid_settings = PresetSettings.model_validate(imported_settings_data)
-                    self._write_json_atomic(self.settings_file, valid_settings.model_dump())
-                except Exception:
-                    pass
+            with self._connect() as conn:
+                if imported_settings_data and isinstance(imported_settings_data, dict):
+                    try:
+                        valid_settings = PresetSettings.model_validate(imported_settings_data)
+                        conn.execute(
+                            "INSERT OR REPLACE INTO kv_store (key, value_json) VALUES ('settings', ?)",
+                            (json.dumps(valid_settings.model_dump(), ensure_ascii=False),),
+                        )
+                    except Exception:
+                        pass
 
-            if overwrite:
-                merged_list = [d.model_dump() for d in validated_drafts]
-                imported_count = len(validated_drafts)
-            else:
-                current_raw = self._load_drafts_raw()
-                by_id = {d.get("id"): d for d in current_raw if d.get("id")}
-                imported_count = 0
+                if overwrite:
+                    conn.execute("DELETE FROM drafts")
+
                 for d in validated_drafts:
-                    d_dump = d.model_dump()
-                    imported_count += 1
-                    by_id[d.id] = d_dump
-                merged_list = list(by_id.values())
-
-            self._write_json_atomic(self.drafts_file, merged_list)
-            return {"imported_count": imported_count, "total_count": len(merged_list)}
+                    conn.execute(
+                        """
+                        INSERT OR REPLACE INTO drafts
+                        (id, status, revision, created_at, updated_at, payload_json)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            d.id,
+                            d.status.value,
+                            d.revision,
+                            d.created_at,
+                            d.updated_at,
+                            json.dumps(d.model_dump(), ensure_ascii=False),
+                        ),
+                    )
+                total_count = int(conn.execute("SELECT COUNT(*) FROM drafts").fetchone()[0])
+            return {"imported_count": len(validated_drafts), "total_count": total_count}
 
     def _hash_file_streaming(self, file_path: Path, chunk_size: int = 65536) -> str:
         h = hashlib.sha256()
@@ -474,10 +620,7 @@ class DraftStore:
     def create_backup_archive(self, target_path: Optional[Path] = None) -> Path:
         """Create a complete, photo-inclusive ZIP backup archive containing drafts, settings, images, and manifest with checksums."""
         now_str = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-        if target_path is None:
-            dest = self.data_dir / f"occaision_backup_{now_str}.zip"
-        else:
-            dest = Path(target_path)
+        dest = self.data_dir / f"occaision_backup_{now_str}.zip" if target_path is None else Path(target_path)
 
         with self._lock:
             drafts_raw = self._load_drafts_raw()
@@ -540,7 +683,6 @@ class DraftStore:
 
         try:
             with zipfile.ZipFile(archive_path, "r") as zf:
-                # 1. Path safety check for zip slip
                 for info in zf.infolist():
                     name = info.filename
                     if name.startswith("/") or "\\" in name or ".." in name.split("/"):
@@ -555,7 +697,6 @@ class DraftStore:
 
                 zf.extractall(staging_dir)
 
-            # 2. Check manifest
             manifest_file = staging_dir / "manifest.json"
             if not manifest_file.exists():
                 raise ValueError("Ungültiges Archiv: 'manifest.json' fehlt.")
@@ -568,18 +709,14 @@ class DraftStore:
             if manifest.get("format") != "occaision_backup_v1":
                 raise ValueError(f"Nicht unterstütztes Backup-Format: {manifest.get('format')}")
 
-            expected_checksums = manifest.get("files", {})
-
-            # 3. Verify checksums of all files
-            for rel_path, expected_hash in expected_checksums.items():
+            for rel_path, expected_hash in manifest.get("files", {}).items():
                 target_file = staging_dir / rel_path
                 if not target_file.exists():
                     raise ValueError(f"Datei '{rel_path}' aus Manifest nicht im Archiv gefunden.")
-                computed_hash = hashlib.sha256(target_file.read_bytes()).hexdigest()
+                computed_hash = self._hash_file_streaming(target_file)
                 if computed_hash != expected_hash:
                     raise ValueError(f"Prüfsummenfehler für '{rel_path}': Archiv beschädigt oder manipuliert.")
 
-            # 4. Validate drafts.json
             drafts_file = staging_dir / "drafts.json"
             if not drafts_file.exists():
                 raise ValueError("drafts.json fehlt im Archiv.")
@@ -588,7 +725,7 @@ class DraftStore:
             except Exception as e:
                 raise ValueError(f"Ungültiges JSON in drafts.json: {e}") from e
 
-            validated_drafts = []
+            validated_drafts: List[Draft] = []
             seen_draft_ids = set()
             for d in raw_drafts:
                 vd = Draft.model_validate(d)
@@ -597,36 +734,48 @@ class DraftStore:
                 seen_draft_ids.add(vd.id)
                 validated_drafts.append(vd)
 
-            # 5. Validate settings.json
             settings_file = staging_dir / "settings.json"
+            validated_settings: Optional[PresetSettings] = None
             if settings_file.exists():
                 try:
-                    PresetSettings.model_validate(json.loads(settings_file.read_text(encoding="utf-8")))
+                    validated_settings = PresetSettings.model_validate(
+                        json.loads(settings_file.read_text(encoding="utf-8"))
+                    )
                 except Exception as e:
                     raise ValueError(f"Ungültige Einstellungen im Backup: {e}") from e
 
-            # 6. Commit transactionally under lock
             with self._lock:
-                # Backup current state for rollback
                 pre_restore = self.data_dir / ".pre_restore_backup"
                 if pre_restore.exists():
                     shutil.rmtree(pre_restore, ignore_errors=True)
                 pre_restore.mkdir(parents=True, exist_ok=True)
-
-                if self.drafts_file.exists():
-                    shutil.copy2(self.drafts_file, pre_restore / "drafts.json")
-                if self.settings_file.exists():
-                    shutil.copy2(self.settings_file, pre_restore / "settings.json")
                 if self.images_dir.exists():
                     shutil.copytree(self.images_dir, pre_restore / "images", dirs_exist_ok=True)
 
                 try:
-                    # Apply drafts & settings
-                    shutil.copy2(drafts_file, self.drafts_file)
-                    if settings_file.exists():
-                        shutil.copy2(settings_file, self.settings_file)
+                    with self._connect() as conn:
+                        conn.execute("DELETE FROM drafts")
+                        for vd in validated_drafts:
+                            conn.execute(
+                                """
+                                INSERT INTO drafts (id, status, revision, created_at, updated_at, payload_json)
+                                VALUES (?, ?, ?, ?, ?, ?)
+                                """,
+                                (
+                                    vd.id,
+                                    vd.status.value,
+                                    vd.revision,
+                                    vd.created_at,
+                                    vd.updated_at,
+                                    json.dumps(vd.model_dump(), ensure_ascii=False),
+                                ),
+                            )
+                        if validated_settings is not None:
+                            conn.execute(
+                                "INSERT OR REPLACE INTO kv_store (key, value_json) VALUES ('settings', ?)",
+                                (json.dumps(validated_settings.model_dump(), ensure_ascii=False),),
+                            )
 
-                    # Apply images (replace existing set cleanly so stale folders don't linger)
                     staged_images = staging_dir / "images"
                     self.images_dir.mkdir(parents=True, exist_ok=True)
                     for existing_dir in list(self.images_dir.iterdir()):
@@ -642,12 +791,7 @@ class DraftStore:
 
                     shutil.rmtree(pre_restore, ignore_errors=True)
                 except Exception as commit_err:
-                    # Rollback
                     logger.error(f"[Storage] Fehler beim Anwenden des Backups, führe Rollback durch: {commit_err}")
-                    if (pre_restore / "drafts.json").exists():
-                        shutil.copy2(pre_restore / "drafts.json", self.drafts_file)
-                    if (pre_restore / "settings.json").exists():
-                        shutil.copy2(pre_restore / "settings.json", self.settings_file)
                     if (pre_restore / "images").exists():
                         shutil.rmtree(self.images_dir, ignore_errors=True)
                         shutil.copytree(pre_restore / "images", self.images_dir)
