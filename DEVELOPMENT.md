@@ -40,7 +40,9 @@ Dieses Dokument beschreibt die lokale Entwicklungsumgebung, Testausführung und 
    ```bash
    cp .env.example .env
    ```
-   Trage in `.env` deinen `GEMINI_API_KEY` ein.
+   Trage in `.env` entweder deinen `OPENROUTER_API_KEY` (`AI_PROVIDER=openrouter`, `OPENROUTER_MODEL=meta/muse-ember-1.1:free`) oder deinen `GEMINI_API_KEY` (`AI_PROVIDER=gemini`) ein.
+
+   > **Hinweis OpenRouter (`:free`):** Für kostenlose Modelle wie `meta/muse-ember-1.1:free` muss unter `https://openrouter.ai/settings/privacy` die Option für Free-Modelle aktiviert sein, sonst antwortet OpenRouter mit `404 Data Policy`.
 
 5. **Lokalen Backend-Server starten:**
    ```bash
@@ -141,6 +143,15 @@ bash scripts/build_extension.sh
   1. Öffne `about:debugging#/runtime/this-firefox`
   2. Klicke auf **"Temporäres Add-on laden..."**
   3. Wähle entweder `extension/manifest.json` (für Live-Reload bei Code-Änderungen) oder `dist/occaision.zip`.
+
+### Live-Test Checkliste (Tutti.ch + OpenRouter Dry-Run)
+1. `.env` mit `AI_PROVIDER=openrouter`, `OPENROUTER_API_KEY=...`, `OPENROUTER_MODEL=meta/muse-ember-1.1:free` anlegen (oder im Dashboard unter `⚙️ Einstellungen` speichern).
+2. Backend starten: `.venv/bin/uvicorn backend.main:app --host 127.0.0.1 --port 8000`.
+3. Healthcheck prüfen: `curl -s http://127.0.0.1:8000/api/health` → `status: "ok"`, `provider: "openrouter"`, `model: "meta/muse-ember-1.1:free"`, `api_key_configured: true`.
+4. `extension/manifest.json` in Firefox laden, einmal auf das OccAIsion-Icon in der Toolbar klicken (Host-Berechtigungen), danach `http://127.0.0.1:8000` öffnen (automatische Token-Kopplung).
+5. Fotos hochladen, Produktname + Kurzbeschreibung (inkl. Zustand und optional `Abholung in <PLZ> <Ort>`) erfassen, optional **1. Preisrecherche über Extension** und danach **2. KI-Analyse starten** ausführen.
+6. Generierte Tutti-Karte prüfen (Titel ≤ 60 Zeichen, kein `ß`, CH-Rechtstext, ganzer CHF-Preis).
+7. `https://www.tutti.ch/de/listings/new` (eingeloggt) öffnen, im Smart-Panel Entwurf wählen, **Schritt 1: Kategorie & Bilder** → **Schritt 2: Alle Textfelder einfügen** ausführen und alle Felder vor dem Klick auf *"Inserat veröffentlichen"* kontrollieren.
 
 ---
 

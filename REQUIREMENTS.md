@@ -16,7 +16,7 @@
 Beim regelmässigen Einstellen von Gebrauchtartikeln auf Schweizer (**Ricardo.ch**, **Tutti.ch**) und deutschen Plattformen (**eBay.de**, **Kleinanzeigen.de**) entstehen erhebliche Reibungspunkte:
 * **Unterschiedliche Plattformanforderungen:**
   * **Ricardo.ch:** Striktes 60-Zeichen-Titellimit, Auktion vs. Sofortkauf, mehrstufiger Formular-Wizard, Schweizer Rechtschreibung (`ss` statt `ß`), Preise in CHF.
-  * **Tutti.ch:** Klassische Schweizer Kleinanzeige (bis 80 Zeichen Titel, VHB-Preis in CHF, TWINT/Abholung/Post-Versand).
+  * **Tutti.ch:** Klassische Schweizer Kleinanzeige (bis 60 Zeichen Titel, bis 4000 Zeichen Beschreibung, VHB-Preis in CHF, TWINT/Abholung/Post-Versand).
   * **eBay.de:** Maximal 80 Zeichen Titel (suchbegriffsoptimiert), Auktion vs. Sofort-Kaufen, Preise in EUR, deutsche Standard-Rechtschreibung (inkl. `ß`), EU-/deutsches Privatverkaufsrecht (Ausschluss der Sachmängelhaftung).
   * **Kleinanzeigen.de:** Klassische deutsche Kleinanzeige (Titel bis 65–80 Zeichen, Festpreis oder Verhandlungsbasis/VB in EUR, „Direkt kaufen" / PayPal / Überweisung / Abholung, DHL/Hermes/Post-Versand).
 * Mühsames manuelles Copy-Pasten von Texten, Preisen und Auswählen von Dropdowns über mehrere Länder- und Plattform-Wizards hinweg.
@@ -155,7 +155,7 @@ Da Server-/Backend-Requests häufig durch Anti-Bot-Systeme (z.B. eBay Captchas, 
   * **Beschreibung:** Strukturierter Text in Schweizer Rechtschreibung (`ss` statt `ß`: Zustand, Lieferumfang, technische Kerndaten, Versand & Abholung) sowie Schweizer Gewährleistungsausschluss: *"Privatverkauf, ohne Gewährleistung/Garantie, keine Rücknahme."*
   * **Pflichtfelder:** Zustand-Mapping, Angebotsart (Auktion / Sofortkauf), Preise in CHF, CH-Versand-Preset.
 * **Tutti.ch Anforderungen:**
-  * **Titel:** Ansprechend und klar verständlich (maximal **80 Zeichen**, `ss` statt `ß`).
+  * **Titel:** Ansprechend und klar verständlich (maximal **60 Zeichen**, `ss` statt `ß`).
   * **Kategorie-Empfehlung:** Vorschlag der am besten passenden Tutti-Kategorie.
   * **Beschreibung:** Fliessender, seriöser Verkaufstext in Schweizer Rechtschreibung inklusive Übergabe-/Zahlungshinweisen (Abholung / Post-Versand / TWINT) und Schweizer Gewährleistungsausschluss (*"Privatverkauf, ohne Gewährleistung/Garantie, keine Rücknahme."*).
   * **Zustand & Preis:** Automatische Klassifizierung (Neu, Wie neu, Gebraucht, Defekt) und VHB-Preis in CHF.
