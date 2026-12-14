@@ -8,9 +8,61 @@ function getBrowserApi() {
 }
 
 const browserApi = getBrowserApi();
-const BACKEND_BASE = "http://127.0.0.1:8000";
+const DEFAULT_BACKEND_BASE = "http://127.0.0.1:8000";
 
 let cachedAuthToken = null;
+let cachedBackendBase = null;
+
+async function getBackendBase() {
+  if (cachedBackendBase) return cachedBackendBase;
+  if (browserApi && browserApi.storage && browserApi.storage.local) {
+    try {
+      const data = await browserApi.storage.local.get(["occaision_backend_url"]);
+      if (data && typeof data.occaision_backend_url === "string" && /^https?:\/\/[^/\s]+/i.test(data.occaision_backend_url.trim())) {
+        cachedBackendBase = data.occaision_backend_url.trim().replace(/\/+$/, "");
+        return cachedBackendBase;
+      }
+    } catch (_) {}
+  }
+  return DEFAULT_BACKEND_BASE;
+}
+
+function isDashboardSender(sender, backendBase = DEFAULT_BACKEND_BASE) {
+  const rawUrl = (sender && (sender.url || sender.origin)) || "";
+  if (!rawUrl || typeof rawUrl !== "string") return false;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    const host = (parsed.hostname || "").toLowerCase();
+    if (host === "127.0.0.1" || host === "localhost") return true;
+    const configured = new URL(backendBase);
+    return parsed.origin === configured.origin;
+  } catch (_) {
+    return false;
+  }
+}
+
+const ALLOWED_EXTERNAL_IMAGE_HOSTS = [
+  "ebayimg.com",
+  "ricardostatic.ch",
+  "kleinanzeigen.de",
+  "tutti.ch",
+];
+const MAX_EXTERNAL_IMAGE_BYTES = 10 * 1024 * 1024;
+
+function isAllowedExternalImageUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== "string") return false;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+    const host = (parsed.hostname || "").toLowerCase();
+    return ALLOWED_EXTERNAL_IMAGE_HOSTS.some(
+      allowed => host === allowed || host.endsWith("." + allowed)
+    );
+  } catch (_) {
+    return false;
+  }
+}
 
 async function getAuthToken() {
   if (cachedAuthToken) return cachedAuthToken;
@@ -64,13 +116,13 @@ if (browserApi && browserApi.action && browserApi.action.onClicked) {
 }
 
 function arrayBufferToBase64DataUrl(buffer, mimeType = "image/jpeg") {
-  let binary = "";
   const bytes = new Uint8Array(buffer);
-  const len = bytes.byteLength;
-  for (let i = 0; i < len; i++) {
-    binary += String.fromCharCode(bytes[i]);
+  const chunkSize = 0x8000;
+  const parts = [];
+  for (let i = 0; i < bytes.byteLength; i += chunkSize) {
+    parts.push(String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize)));
   }
-  const base64 = btoa(binary);
+  const base64 = btoa(parts.join(""));
   return `data:${mimeType};base64,${base64}`;
 }
 
@@ -1998,17 +2050,23 @@ async function scrapeAllPriceSources(query, eurToChfRate = 0.94, enabledSources 
 if (browserApi && browserApi.runtime && browserApi.runtime.onMessage) {
   browserApi.runtime.onMessage.addListener((request, sender, sendResponse) => {
     if (request.action === "SET_AUTH_TOKEN") {
-      cachedAuthToken = request.token || null;
-      if (browserApi && browserApi.storage && browserApi.storage.local && request.token) {
-        browserApi.storage.local.set({ occaision_auth_token: request.token });
-      }
-      sendResponse({ ok: true });
+      getBackendBase().then(backendBase => {
+        if (!isDashboardSender(sender, backendBase)) {
+          sendResponse({ ok: false, error: "Forbidden sender origin" });
+          return;
+        }
+        cachedAuthToken = request.token || null;
+        if (browserApi && browserApi.storage && browserApi.storage.local && request.token) {
+          browserApi.storage.local.set({ occaision_auth_token: request.token });
+        }
+        sendResponse({ ok: true });
+      });
       return true;
     }
 
     if (request.action === "LIST_DRAFTS") {
-      getAuthHeaders().then(headers => {
-        fetch(`${BACKEND_BASE}/api/drafts`, { headers })
+      Promise.all([getBackendBase(), getAuthHeaders()]).then(([backendBase, headers]) => {
+        fetch(`${backendBase}/api/drafts`, { headers })
           .then(res => {
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             return res.json();
@@ -2023,8 +2081,8 @@ if (browserApi && browserApi.runtime && browserApi.runtime.onMessage) {
     }
 
     if (request.action === "GET_DRAFT") {
-      getAuthHeaders().then(headers => {
-        fetch(`${BACKEND_BASE}/api/drafts/${request.draftId}`, { headers })
+      Promise.all([getBackendBase(), getAuthHeaders()]).then(([backendBase, headers]) => {
+        fetch(`${backendBase}/api/drafts/${encodeURIComponent(request.draftId)}`, { headers })
           .then(res => {
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             return res.json();
@@ -2039,8 +2097,8 @@ if (browserApi && browserApi.runtime && browserApi.runtime.onMessage) {
     }
 
     if (request.action === "FETCH_DRAFT_IMAGES") {
-      getAuthHeaders().then(headers => {
-        fetch(`${BACKEND_BASE}/api/drafts/${request.draftId}`, { headers })
+      Promise.all([getBackendBase(), getAuthHeaders()]).then(([backendBase, headers]) => {
+        fetch(`${backendBase}/api/drafts/${encodeURIComponent(request.draftId)}`, { headers })
           .then(res => {
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
             return res.json();
@@ -2048,7 +2106,7 @@ if (browserApi && browserApi.runtime && browserApi.runtime.onMessage) {
           .then(async draft => {
             const imagePayloads = [];
             for (const img of draft.images || []) {
-              const imgUrl = `${BACKEND_BASE}/api/drafts/${draft.id}/images/${img.id}/active`;
+              const imgUrl = `${backendBase}/api/drafts/${encodeURIComponent(draft.id)}/images/${encodeURIComponent(img.id)}/active`;
               const imgRes = await fetch(imgUrl, { headers });
               if (!imgRes.ok) continue;
               const buf = await imgRes.arrayBuffer();
@@ -2069,20 +2127,26 @@ if (browserApi && browserApi.runtime && browserApi.runtime.onMessage) {
 
     if (request.action === "FETCH_EXTERNAL_IMAGE") {
       const url = request.url;
-      if (!url || typeof url !== "string" || !/^https?:\/\//i.test(url)) {
-        sendResponse({ ok: false, error: "Invalid image URL" });
+      if (!isAllowedExternalImageUrl(url)) {
+        sendResponse({ ok: false, error: "External image URL not allowlisted" });
         return true;
       }
       fetch(url)
         .then(async res => {
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const contentType = res.headers.get("content-type") || "image/jpeg";
+          const contentType = (res.headers.get("content-type") || "").toLowerCase();
+          if (!contentType.startsWith("image/")) {
+            throw new Error(`Unexpected content-type: ${contentType || "unknown"}`);
+          }
           const buf = await res.arrayBuffer();
-          const dataUrl = arrayBufferToBase64DataUrl(buf, contentType);
+          if (buf.byteLength > MAX_EXTERNAL_IMAGE_BYTES) {
+            throw new Error("External image exceeds maximum allowed size");
+          }
+          const dataUrl = arrayBufferToBase64DataUrl(buf, contentType.split(";")[0]);
           sendResponse({
             ok: true,
             dataUrl,
-            mimeType: contentType,
+            mimeType: contentType.split(";")[0],
             filename: request.filename || "standardbild_katalog.jpg"
           });
         })
@@ -2094,15 +2158,21 @@ if (browserApi && browserApi.runtime && browserApi.runtime.onMessage) {
     }
 
     if (request.action === "SCRAPE_ALL_PRICE_SOURCES") {
-      runDeduplicatedScrape(
-        request.requestId || "",
-        request.query || "",
-        request.eurToChfRate || 0.94,
-        request.enabledSources || null,
-        Boolean(request.keepTabsOpen)
-      )
-        .then(res => sendResponse(res))
-        .catch(err => sendResponse({ ok: false, error: err.message }));
+      getBackendBase().then(backendBase => {
+        if (!isDashboardSender(sender, backendBase)) {
+          sendResponse({ ok: false, error: "Forbidden sender origin" });
+          return;
+        }
+        runDeduplicatedScrape(
+          request.requestId || "",
+          request.query || "",
+          request.eurToChfRate || 0.94,
+          request.enabledSources || null,
+          Boolean(request.keepTabsOpen)
+        )
+          .then(res => sendResponse(res))
+          .catch(err => sendResponse({ ok: false, error: err.message }));
+      });
       return true;
     }
 
@@ -2112,6 +2182,10 @@ if (browserApi && browserApi.runtime && browserApi.runtime.onMessage) {
 
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
+    getBackendBase,
+    isDashboardSender,
+    isAllowedExternalImageUrl,
+    arrayBufferToBase64DataUrl,
     buildVerificationLinks,
     parsePriceText,
     isEbayLoginRequired,

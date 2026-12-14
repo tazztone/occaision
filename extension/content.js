@@ -1203,9 +1203,19 @@ function checkAndResumeEbayAutoStep1() {
   }
 }
 
+let panelRoot = null;
+
+function getPanelEl(id) {
+  if (panelRoot && typeof panelRoot.getElementById === "function") {
+    const found = panelRoot.getElementById(id);
+    if (found) return found;
+  }
+  return typeof document !== "undefined" ? document.getElementById(id) : null;
+}
+
 function createSmartPanel() {
   if (!isRicardo() && !isTutti() && !isEbayDE() && !isKleinanzeigen()) return;
-  if (document.getElementById("ai-listing-smart-panel")) return;
+  if (document.getElementById("occaision-panel-host") || document.getElementById("ai-listing-smart-panel")) return;
 
   const platform = detectPlatform();
   let wizardActionsHtml = "";
@@ -1298,15 +1308,30 @@ function createSmartPanel() {
     </div>
   `;
 
-  document.body.appendChild(panelElement);
+  const hostEl = document.createElement("div");
+  hostEl.id = "occaision-panel-host";
+  if (typeof hostEl.attachShadow === "function") {
+    panelRoot = hostEl.attachShadow({ mode: "open" });
+    if (browserApi && browserApi.runtime && typeof browserApi.runtime.getURL === "function") {
+      const styleLink = document.createElement("link");
+      styleLink.rel = "stylesheet";
+      styleLink.href = browserApi.runtime.getURL("panel.css");
+      panelRoot.appendChild(styleLink);
+    }
+    panelRoot.appendChild(panelElement);
+    document.body.appendChild(hostEl);
+  } else {
+    panelRoot = document;
+    document.body.appendChild(panelElement);
+  }
   bindPanelEvents();
   fetchDraftsList();
   checkAndResumeEbayAutoStep1();
 }
 
 function bindPanelEvents() {
-  const collapseBtn = document.getElementById("ai-ext-collapse-btn");
-  const panelBody = document.getElementById("ai-panel-body");
+  const collapseBtn = getPanelEl("ai-ext-collapse-btn");
+  const panelBody = getPanelEl("ai-panel-body");
   if (collapseBtn && panelBody) {
     collapseBtn.onclick = () => {
       panelBody.classList.toggle("ai-hidden");
@@ -1314,10 +1339,10 @@ function bindPanelEvents() {
     };
   }
 
-  const refreshBtn = document.getElementById("ai-ext-refresh-btn");
+  const refreshBtn = getPanelEl("ai-ext-refresh-btn");
   if (refreshBtn) refreshBtn.onclick = fetchDraftsList;
 
-  const draftSelect = document.getElementById("ai-ext-draft-select");
+  const draftSelect = getPanelEl("ai-ext-draft-select");
   if (draftSelect) {
     draftSelect.onchange = () => {
       const selectedId = draftSelect.value;
@@ -1326,7 +1351,7 @@ function bindPanelEvents() {
   }
 
   // Step 1: Category & Images (or Title & Prelist on eBay.de)
-  const step1Btn = document.getElementById("ai-ext-step1-btn");
+  const step1Btn = getPanelEl("ai-ext-step1-btn");
   if (step1Btn) {
     step1Btn.onclick = async () => {
       if (!activeDraft) {
@@ -1392,7 +1417,7 @@ function bindPanelEvents() {
   }
 
   // Step 2: Description & Price & all other fields (or Photos on eBay.de)
-  const step2Btn = document.getElementById("ai-ext-step2-btn");
+  const step2Btn = getPanelEl("ai-ext-step2-btn");
   if (step2Btn) {
     step2Btn.onclick = async () => {
       if (!activeDraft) {
@@ -1441,7 +1466,7 @@ function bindPanelEvents() {
   }
 
   // Step 3 (eBay.de): Form fields (Title, Description, Prices & Format, Shipping)
-  const step3Btn = document.getElementById("ai-ext-step3-btn");
+  const step3Btn = getPanelEl("ai-ext-step3-btn");
   if (step3Btn) {
     step3Btn.onclick = async () => {
       if (!activeDraft) {
@@ -1470,7 +1495,7 @@ function bindPanelEvents() {
   }
 
   // 1-Click Copy fallbacks (navigator.clipboard)
-  const copyCatBtn = document.getElementById("ai-copy-cat-btn");
+  const copyCatBtn = getPanelEl("ai-copy-cat-btn");
   if (copyCatBtn) {
     copyCatBtn.onclick = () => {
       if (!activeDraft) return;
@@ -1479,7 +1504,7 @@ function bindPanelEvents() {
     };
   }
 
-  const copyTitleBtn = document.getElementById("ai-copy-title-btn");
+  const copyTitleBtn = getPanelEl("ai-copy-title-btn");
   if (copyTitleBtn) {
     copyTitleBtn.onclick = () => {
       if (!activeDraft) return;
@@ -1488,7 +1513,7 @@ function bindPanelEvents() {
     };
   }
 
-  const copyDescBtn = document.getElementById("ai-copy-desc-btn");
+  const copyDescBtn = getPanelEl("ai-copy-desc-btn");
   if (copyDescBtn) {
     copyDescBtn.onclick = () => {
       if (!activeDraft) return;
@@ -1497,7 +1522,7 @@ function bindPanelEvents() {
     };
   }
 
-  const copyStartBtn = document.getElementById("ai-copy-start-btn");
+  const copyStartBtn = getPanelEl("ai-copy-start-btn");
   if (copyStartBtn) {
     copyStartBtn.onclick = () => {
       if (!activeDraft) return;
@@ -1506,7 +1531,7 @@ function bindPanelEvents() {
     };
   }
 
-  const copyBuyNowBtn = document.getElementById("ai-copy-buynow-btn");
+  const copyBuyNowBtn = getPanelEl("ai-copy-buynow-btn");
   if (copyBuyNowBtn) {
     copyBuyNowBtn.onclick = () => {
       if (!activeDraft) return;
@@ -1517,7 +1542,7 @@ function bindPanelEvents() {
 }
 
 function fetchDraftsList() {
-  const draftSelect = document.getElementById("ai-ext-draft-select");
+  const draftSelect = getPanelEl("ai-ext-draft-select");
   if (!draftSelect) return;
   draftSelect.innerHTML = '<option value="">Lade...</option>';
 
@@ -1833,122 +1858,6 @@ function setupDashboardBridge() {
           keepTabsOpen: keepTabsOpen,
         },
         response => {
-          if (response && response.sources && response.sources.ebay_de_sold && response.sources.ebay_de_sold.items) {
-            const items = response.sources.ebay_de_sold.items;
-            console.group(`[OccAIsion] [Content-Bridge] eBay DE verkaufte Artikel (${items.length} Treffer):`);
-            items.forEach((it, idx) => {
-              console.log(`  [#${idx + 1}] ${it.price} € | Zustand: [${it.condition}] | "${it.title}"`);
-            });
-            console.groupEnd();
-            if (typeof console.table === "function") {
-              try {
-                console.table(
-                  items.map((it, idx) => ({
-                    "#": idx + 1,
-                    "Preis (€)": it.price,
-                    "Zustand": it.condition,
-                    "Titel": it.title,
-                  }))
-                );
-              } catch (_) {}
-            }
-          }
-          if (response && response.sources && response.sources.kleinanzeigen && response.sources.kleinanzeigen.items) {
-            const kaItems = response.sources.kleinanzeigen.items;
-            console.group(`[OccAIsion] [Content-Bridge] Kleinanzeigen Artikel (${kaItems.length} Treffer):`);
-            kaItems.forEach((it, idx) => {
-              console.log(`  [#${idx + 1}] ${it.price} € | Zustand: [${it.condition || "Gebraucht"}] | "${it.title}"`);
-            });
-            console.groupEnd();
-            if (typeof console.table === "function") {
-              try {
-                console.table(
-                  kaItems.map((it, idx) => ({
-                    "#": idx + 1,
-                    "Preis (€)": it.price,
-                    "Zustand": it.condition || "Gebraucht",
-                    "Titel": it.title,
-                  }))
-                );
-              } catch (_) {}
-            }
-          }
-          if (response && response.sources && response.sources.idealo && response.sources.idealo.items) {
-            const idealoItems = response.sources.idealo.items;
-            console.group(`[OccAIsion] [Content-Bridge] Idealo Neupreise (${idealoItems.length} Treffer):`);
-            idealoItems.forEach((it, idx) => {
-              console.log(`  [#${idx + 1}] ${it.price} € | Zustand: [${it.condition || "Neu"}] | "${it.title}"`);
-            });
-            console.groupEnd();
-            if (typeof console.table === "function") {
-              try {
-                console.table(
-                  idealoItems.map((it, idx) => ({
-                    "#": idx + 1,
-                    "Preis (€)": it.price,
-                    "Zustand": it.condition || "Neu",
-                    "Titel": it.title,
-                  }))
-                );
-              } catch (_) {}
-            }
-          }
-          if (response && response.sources && response.sources.toppreise && response.sources.toppreise.items) {
-            const toppreiseItems = response.sources.toppreise.items;
-            console.group(`[OccAIsion] [Content-Bridge] Toppreise Neupreise (${toppreiseItems.length} Treffer):`);
-            toppreiseItems.forEach((it, idx) => {
-              console.log(`  [#${idx + 1}] ${it.price} CHF | Zustand: [${it.condition || "Neu"}] | "${it.title}"`);
-            });
-            console.groupEnd();
-            if (typeof console.table === "function") {
-              try {
-                console.table(
-                  toppreiseItems.map((it, idx) => ({
-                    "#": idx + 1,
-                    "Preis (CHF)": it.price,
-                    "Zustand": it.condition || "Neu",
-                    "Titel": it.title,
-                  }))
-                );
-              } catch (_) {}
-            }
-          }
-          if (response && response.sources && response.sources.digitec && response.sources.digitec.items) {
-            const digitecItems = response.sources.digitec.items;
-            console.group(`[OccAIsion] [Content-Bridge] Galaxus/Digitec Neupreise (${digitecItems.length} Treffer):`);
-            digitecItems.forEach((it, idx) => {
-              console.log(`  [#${idx + 1}] ${it.price} CHF | Zustand: [${it.condition || "Neu"}] | "${it.title}"`);
-            });
-            console.groupEnd();
-            if (typeof console.table === "function") {
-              try {
-                console.table(
-                  digitecItems.map((it, idx) => ({
-                    "#": idx + 1,
-                    "Preis (CHF)": it.price,
-                    "Zustand": it.condition || "Neu",
-                    "Titel": it.title,
-                  }))
-                );
-              } catch (_) {}
-            }
-          }
-          if (response && response.sources && response.sources.ricardo && response.sources.ricardo.items) {
-            const ricItems = response.sources.ricardo.items;
-            console.group(`[OccAIsion] [Content-Bridge] Ricardo Angebote (${ricItems.length} Treffer):`);
-            ricItems.forEach((it, idx) => {
-              console.log(`  [#${idx + 1}] ${it.price} CHF | [${it.bidType || "Angebot"}] | "${it.title}"`);
-            });
-            console.groupEnd();
-          }
-          if (response && response.sources && response.sources.tutti && response.sources.tutti.items) {
-            const tuttiItems = response.sources.tutti.items;
-            console.group(`[OccAIsion] [Content-Bridge] Tutti Inserate (${tuttiItems.length} Treffer):`);
-            tuttiItems.forEach((it, idx) => {
-              console.log(`  [#${idx + 1}] ${it.price} CHF | "${it.title}"`);
-            });
-            console.groupEnd();
-          }
           const payload = Object.assign(
             {
               type: "OCCAISION_SCRAPE_PRICES_RESULT",

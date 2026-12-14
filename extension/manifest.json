@@ -32,15 +32,21 @@
         "*://*.ricardo.ch/*",
         "*://*.tutti.ch/*",
         "*://*.ebay.de/*",
-        "*://*.kleinanzeigen.de/*",
-        "*://*.idealo.de/*",
-        "*://*.toppreise.ch/*",
-        "*://*.digitec.ch/*",
-        "*://*.galaxus.ch/*"
+        "*://*.kleinanzeigen.de/*"
       ],
       "js": ["content.js"],
-      "css": ["panel.css"],
       "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["panel.css"],
+      "matches": [
+        "*://*.ricardo.ch/*",
+        "*://*.tutti.ch/*",
+        "*://*.ebay.de/*",
+        "*://*.kleinanzeigen.de/*"
+      ]
     }
   ],
   "browser_specific_settings": {

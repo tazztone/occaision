@@ -40,10 +40,13 @@ def test_manifest_v3_validity():
     assert any("tutti.ch" in m for m in matches)
     assert any("ebay.de" in m for m in matches)
     assert any("kleinanzeigen.de" in m for m in matches)
-    assert any("idealo.de" in m for m in matches)
-    assert any("toppreise.ch" in m for m in matches)
-    assert any("digitec.ch" in m for m in matches)
-    assert any("galaxus.ch" in m for m in matches)
+    # Price-comparison sites must NOT have content.js/panel.css statically injected (use executeScript on demand)
+    for price_only_site in ("idealo.de", "toppreise.ch", "digitec.ch", "galaxus.ch"):
+        assert not any(price_only_site in m for m in matches), f"{price_only_site} should not be in content_scripts"
+
+    # panel.css must be exposed as web_accessible_resource for Shadow DOM isolation
+    war = manifest.get("web_accessible_resources", [])
+    assert any("panel.css" in entry.get("resources", []) for entry in war)
 
     # Assert all referenced files exist
     assert (Path("extension") / "background.js").exists()
@@ -1574,6 +1577,60 @@ def test_extension_ebay_de_3step_workflow_via_node():
     """
     res = subprocess.run(["node", "-e", node_script], check=False, capture_output=True, text=True)
     assert res.returncode == 0, f"eBay DE 3-step workflow test failed: {res.stderr}"
+
+
+def test_extension_trust_boundaries_and_base64_via_node():
+    node_script = """
+    const bg = require('./extension/background.js');
+
+    // 1. Dashboard sender origin validation
+    if (!bg.isDashboardSender({ url: 'http://127.0.0.1:8000/' })) {
+      throw new Error('Expected 127.0.0.1:8000 to be trusted dashboard sender');
+    }
+    if (!bg.isDashboardSender({ url: 'http://localhost:8000/index.html' })) {
+      throw new Error('Expected localhost:8000 to be trusted dashboard sender');
+    }
+    if (bg.isDashboardSender({ url: 'https://www.ebay.de/lstng' })) {
+      throw new Error('Third-party ebay.de must NOT be trusted dashboard sender');
+    }
+    if (bg.isDashboardSender({ url: 'https://evil.example/127.0.0.1' })) {
+      throw new Error('Spoofed path must NOT be trusted dashboard sender');
+    }
+    if (bg.isDashboardSender(null)) {
+      throw new Error('Null sender must be rejected');
+    }
+
+    // 2. External image URL allowlist (SSRF protection)
+    if (!bg.isAllowedExternalImageUrl('https://i.ebayimg.com/images/g/abc/s-l1600.jpg')) {
+      throw new Error('Expected i.ebayimg.com to be allowlisted');
+    }
+    if (!bg.isAllowedExternalImageUrl('https://img.ricardostatic.ch/images/123.jpg')) {
+      throw new Error('Expected img.ricardostatic.ch to be allowlisted');
+    }
+    for (const bad of [
+      'http://169.254.169.254/latest/meta-data/',
+      'http://127.0.0.1:8000/api/config',
+      'https://evil.com/i.ebayimg.com/pic.jpg',
+      'file:///etc/passwd',
+      'javascript:alert(1)'
+    ]) {
+      if (bg.isAllowedExternalImageUrl(bad)) {
+        throw new Error('Expected URL to be rejected: ' + bad);
+      }
+    }
+
+    // 3. Chunked base64 parity on > 64KB buffer
+    const buf = new Uint8Array(70000);
+    for (let i = 0; i < buf.length; i++) buf[i] = i % 256;
+    const dataUrl = bg.arrayBufferToBase64DataUrl(buf.buffer, 'image/jpeg');
+    const expected = 'data:image/jpeg;base64,' + Buffer.from(buf).toString('base64');
+    if (dataUrl !== expected) {
+      throw new Error('Chunked base64 output mismatch');
+    }
+    """
+    res = subprocess.run(["node", "-e", node_script], check=False, capture_output=True, text=True)
+    assert res.returncode == 0, f"Trust boundary test failed: {res.stderr}"
+
 
 
 
