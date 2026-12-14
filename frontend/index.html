@@ -81,6 +81,18 @@
           </div>
         </div>
 
+        <div class="form-row target-platforms-row">
+          <div class="form-group flex-1">
+            <label>Zielplattformen für KI-Analyse:</label>
+            <div id="target-platforms-selector" class="checkbox-inline-group">
+              <label class="checkbox-label"><input type="checkbox" class="target-platform-cb" value="ricardo" checked> <span>CH Auktion</span></label>
+              <label class="checkbox-label"><input type="checkbox" class="target-platform-cb" value="tutti" checked> <span>CH Kleinanzeigen</span></label>
+              <label class="checkbox-label"><input type="checkbox" class="target-platform-cb" value="ebay_de" checked> <span>DE Auktion</span></label>
+              <label class="checkbox-label"><input type="checkbox" class="target-platform-cb" value="kleinanzeigen" checked> <span>DE Kleinanzeigen</span></label>
+            </div>
+          </div>
+        </div>
+
         <div class="action-bar">
           <button id="btn-scrape-extension" class="btn btn-secondary btn-large">🔍 1. Preisrecherche über Extension (Optional)</button>
           <button id="btn-analyze" class="btn btn-accent btn-large">⚡ 2. KI-Analyse starten</button>
@@ -201,7 +213,11 @@
           <div class="platform-card ricardo-card">
             <div class="platform-header">
               <h3>Ricardo.ch</h3>
-              <span class="platform-tag">60-Zeichen Titel</span>
+              <div class="platform-header-actions">
+                <button type="button" class="btn btn-secondary btn-xs" data-copy-target="ricardo-title" title="Titel kopieren">📋 Titel</button>
+                <button type="button" class="btn btn-secondary btn-xs" data-copy-target="ricardo-description" title="Beschreibung kopieren">📋 Text</button>
+                <span class="platform-tag">60-Zeichen Titel</span>
+              </div>
             </div>
 
             <div class="form-group">
@@ -242,7 +258,11 @@
           <div class="platform-card tutti-card">
             <div class="platform-header">
               <h3>Tutti.ch</h3>
-              <span class="platform-tag">60-Zeichen Titel</span>
+              <div class="platform-header-actions">
+                <button type="button" class="btn btn-secondary btn-xs" data-copy-target="tutti-title" title="Titel kopieren">📋 Titel</button>
+                <button type="button" class="btn btn-secondary btn-xs" data-copy-target="tutti-description" title="Beschreibung kopieren">📋 Text</button>
+                <span class="platform-tag">60-Zeichen Titel</span>
+              </div>
             </div>
 
             <div class="form-group">
@@ -286,7 +306,11 @@
           <div class="platform-card ebay-de-card">
             <div class="platform-header">
               <h3>eBay.de</h3>
-              <span class="platform-tag">80-Zeichen Titel (EUR)</span>
+              <div class="platform-header-actions">
+                <button type="button" class="btn btn-secondary btn-xs" data-copy-target="ebay-de-title" title="Titel kopieren">📋 Titel</button>
+                <button type="button" class="btn btn-secondary btn-xs" data-copy-target="ebay-de-description" title="Beschreibung kopieren">📋 Text</button>
+                <span class="platform-tag">80-Zeichen Titel (EUR)</span>
+              </div>
             </div>
 
             <div class="form-group">
@@ -341,7 +365,11 @@
           <div class="platform-card kleinanzeigen-card">
             <div class="platform-header">
               <h3>Kleinanzeigen.de</h3>
-              <span class="platform-tag">65-Zeichen Titel (EUR)</span>
+              <div class="platform-header-actions">
+                <button type="button" class="btn btn-secondary btn-xs" data-copy-target="kleinanzeigen-title" title="Titel kopieren">📋 Titel</button>
+                <button type="button" class="btn btn-secondary btn-xs" data-copy-target="kleinanzeigen-description" title="Beschreibung kopieren">📋 Text</button>
+                <span class="platform-tag">65-Zeichen Titel (EUR)</span>
+              </div>
             </div>
 
             <div class="form-group">

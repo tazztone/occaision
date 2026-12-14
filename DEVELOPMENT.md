@@ -50,6 +50,8 @@ Dieses Dokument beschreibt die lokale Entwicklungsumgebung, Testausführung und 
    ```
    * Dashboard im Browser: [http://127.0.0.1:8000](http://127.0.0.1:8000)
    * API-Dokumentation (Swagger UI): [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
+   * Persistenz: Entwürfe und Presets werden in `data/occaision.db` (SQLite, WAL-Modus) gespeichert; bestehende `data/drafts.json` / `data/settings.json` werden beim ersten Start automatisch migriert.
+   * Architektur-Module: `backend/platforms.py` (Plattform-Registry), `backend/middleware.py` (Host/Auth/CSRF/CSP), `extension/lib/` & `extension/scrapers/` & `extension/autofill/` (Zero-Bundler MV3-Module), `frontend/gallery.js` & `frontend/scraper_bridge.js`.
 
 ---
 

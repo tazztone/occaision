@@ -764,6 +764,22 @@ function setupEventListeners() {
     btnScrapeExtension.onclick = scrapePricesViaExtension;
   }
 
+  if (typeof document.addEventListener === "function") {
+    document.addEventListener("click", async (e) => {
+      const btn = e.target && typeof e.target.closest === "function" ? e.target.closest("[data-copy-target]") : null;
+      if (!btn) return;
+      const targetId = btn.getAttribute("data-copy-target");
+      const targetEl = targetId ? document.getElementById(targetId) : null;
+      if (!targetEl || !targetEl.value) return;
+      try {
+        await navigator.clipboard.writeText(targetEl.value);
+        showToast("In Zwischenablage kopiert.", "info");
+      } catch (err) {
+        showToast(`Kopieren fehlgeschlagen: ${err.message}`, "error");
+      }
+    });
+  }
+
   btnAnalyze.onclick = async () => {
     if (!currentDraft) {
       await ensureDraft();
@@ -778,10 +794,15 @@ function setupEventListeners() {
       return;
     }
 
+    const selectedPlatforms = typeof document.querySelectorAll === "function"
+      ? Array.from(document.querySelectorAll(".target-platform-cb:checked")).map(cb => cb.value)
+      : [];
+    const analyzePayload = selectedPlatforms.length > 0 ? { target_platforms: selectedPlatforms } : null;
+
     btnAnalyze.disabled = true;
     analyzeSpinner.classList.remove("hidden");
     try {
-      currentDraft = await api.analyzeDraft(currentDraft.id);
+      currentDraft = await api.analyzeDraft(currentDraft.id, analyzePayload);
       await loadDrafts();
       populateForm();
       showToast("KI-Analyse abgeschlossen!", "success");
