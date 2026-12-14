@@ -123,6 +123,32 @@ def test_cutout_and_blur_generation(temp_data_dir: Path, synthetic_exif_jpeg: by
         assert blur_img.size == (draft_img.width, draft_img.height)
 
 
+def test_mask_cached_across_cutout_and_blur(temp_data_dir: Path, synthetic_exif_jpeg: bytes):
+    calls = 0
+
+    def counting_extractor(img: Image.Image) -> Image.Image:
+        nonlocal calls
+        calls += 1
+        return dummy_mask_extractor(img)
+
+    image_service = ImageService(data_dir=temp_data_dir, mask_extractor=counting_extractor)
+    draft_id = "draft_mask_cache"
+    draft_img = image_service.process_upload(
+        draft_id=draft_id,
+        raw_bytes=synthetic_exif_jpeg,
+        original_filename="subject.jpg",
+    )
+
+    image_service.get_or_create_cutout(draft_id=draft_id, image_id=draft_img.id)
+    image_service.get_or_create_blurred(draft_id=draft_id, image_id=draft_img.id)
+    assert calls == 1, "Alpha mask must be cached so cutout + blur only run foreground extraction once"
+
+    mask_path = temp_data_dir / "images" / draft_id / f"{draft_img.id}_mask.png"
+    assert mask_path.exists()
+    image_service.delete_image(draft_id=draft_id, image_id=draft_img.id)
+    assert not mask_path.exists()
+
+
 def test_multi_draft_crud_persistence(temp_data_dir: Path):
     storage = StorageService(data_dir=temp_data_dir)
 

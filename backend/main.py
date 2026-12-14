@@ -18,6 +18,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from starlette.background import BackgroundTask
 
 from backend import __version__
 from backend.config import Settings, get_logger
@@ -166,7 +167,15 @@ def merge_analysis_results(base: Draft, current: Draft, analyzed: Draft) -> Draf
     if not current.identified_product or current.identified_product == base.identified_product:
         current.identified_product = analyzed.identified_product
 
-    current.price_analysis = analyzed.price_analysis
+    merged_pa = analyzed.price_analysis.model_copy(deep=True)
+    if current.price_analysis and current.price_analysis.market_sources:
+        base_sources = base.price_analysis.market_sources if base.price_analysis else {}
+        for src_id, cur_stats in current.price_analysis.market_sources.items():
+            if src_id not in base_sources or cur_stats != base_sources[src_id]:
+                merged_pa.market_sources[src_id] = cur_stats
+                if cur_stats.sample_count > 0:
+                    merged_pa.prices_fetched_via_extension = True
+    current.price_analysis = merged_pa
     current.missing_photo_hints = analyzed.missing_photo_hints
     current.status = DraftStatus.READY if is_draft_ready(current) else DraftStatus.DRAFT
     return current
@@ -236,6 +245,7 @@ def create_app(
     active_analyses: set[str] = set()
     active_analyses_lock = threading.Lock()
     analysis_semaphores: dict[asyncio.AbstractEventLoop, asyncio.Semaphore] = {}
+    image_semaphores: dict[asyncio.AbstractEventLoop, asyncio.Semaphore] = {}
     pairing_codes: dict[str, float] = {}
     pairing_lock = threading.Lock()
 
@@ -245,6 +255,14 @@ def create_app(
         if sem is None:
             sem = asyncio.Semaphore(2)
             analysis_semaphores[loop] = sem
+        return sem
+
+    def get_image_semaphore() -> asyncio.Semaphore:
+        loop = asyncio.get_running_loop()
+        sem = image_semaphores.get(loop)
+        if sem is None:
+            sem = asyncio.Semaphore(2)
+            image_semaphores[loop] = sem
         return sem
 
     def is_trusted_origin(origin: Optional[str]) -> bool:
@@ -675,11 +693,15 @@ def create_app(
 
     @app.get("/api/backup/export")
     def export_complete_backup():
-        archive_path = storage.create_backup_archive()
+        now_str = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".zip") as tf:
+            temp_archive = Path(tf.name)
+        archive_path = storage.create_backup_archive(target_path=temp_archive)
         return FileResponse(
             archive_path,
-            filename=archive_path.name,
+            filename=f"occaision_backup_{now_str}.zip",
             media_type="application/zip",
+            background=BackgroundTask(archive_path.unlink, missing_ok=True),
         )
 
     @app.post("/api/backup/restore")
@@ -805,7 +827,8 @@ def create_app(
         mode = body.active_mode
         logger.info(f"[API] Moduswechsel für Bild {image_id} auf '{mode.value}' angefordert (Draft: {draft_id})...")
         try:
-            updated = await asyncio.to_thread(storage.set_image_mode, draft_id, image_id, mode)
+            async with get_image_semaphore():
+                updated = await asyncio.to_thread(storage.set_image_mode, draft_id, image_id, mode)
             logger.info(f"[API] Bild {image_id} Modus erfolgreich auf '{mode.value}' gesetzt.")
             return updated
         except DraftNotFoundError:
@@ -814,9 +837,10 @@ def create_app(
             raise HTTPException(status_code=404, detail="Image not found")
 
     @app.get("/api/drafts/{draft_id}/images/{image_id}/{variant}")
-    def get_image_file(draft_id: str, image_id: str, variant: str):
+    async def get_image_file(draft_id: str, image_id: str, variant: str):
         try:
-            file_path = storage.get_image_file_path(draft_id, image_id, variant)
+            async with get_image_semaphore():
+                file_path = await asyncio.to_thread(storage.get_image_file_path, draft_id, image_id, variant)
             return FileResponse(file_path, media_type="image/jpeg")
         except (DraftNotFoundError, FileNotFoundError):
             raise HTTPException(status_code=404, detail="Image variant not found")
@@ -836,13 +860,13 @@ def create_app(
 
         try:
             logger.info(f"[API] Starte KI- und Preisanalyse für Draft {draft_id}...")
-            draft = storage.get_draft(draft_id)
+            draft = await asyncio.to_thread(storage.get_draft, draft_id)
             if not draft:
                 raise HTTPException(status_code=404, detail="Draft not found")
             base = draft.model_copy(deep=True)
 
             # 0. Load enabled price sources from settings
-            preset_settings = storage.get_settings()
+            preset_settings = await asyncio.to_thread(storage.get_settings)
             if hasattr(preset_settings, "enabled_price_sources") and preset_settings.enabled_price_sources is not None:
                 enabled_sources = preset_settings.enabled_price_sources
             else:
@@ -853,7 +877,7 @@ def create_app(
             ebay_stats = pa.ebay_stats if (pa and "ebay_de_sold" in enabled_sources) else None
 
             # 2. Gather AI input images
-            ai_image_paths = storage.get_ai_image_paths(draft_id)
+            ai_image_paths = await asyncio.to_thread(storage.get_ai_image_paths, draft_id)
 
             # 3. Run AI analysis
             try:
@@ -924,14 +948,14 @@ def create_app(
                     detail=f"Fehler bei der KI-Analyse: {err_str}",
                 )
 
-            current = storage.get_draft(draft_id)
+            current = await asyncio.to_thread(storage.get_draft, draft_id)
             if not current:
                 raise HTTPException(status_code=404, detail="Draft was deleted during analysis")
 
             merged = merge_analysis_results(base=base, current=current, analyzed=analyzed_draft)
 
             try:
-                return storage.update_draft(merged)
+                return await asyncio.to_thread(storage.update_draft, merged)
             except RevisionConflictError as e:
                 raise HTTPException(
                     status_code=status.HTTP_409_CONFLICT,

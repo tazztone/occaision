@@ -160,3 +160,33 @@ def test_backup_restore_oversize_rejected(tmp_path: Path, monkeypatch):
     assert res.status_code == 413
     assert "überschreitet maximal zulässige Grösse" in res.json()["detail"]
 
+
+def test_backup_export_does_not_leak_zip_in_data_dir(tmp_path: Path):
+    settings = Settings(data_dir=tmp_path, require_auth=False)
+    store = DraftStore(data_dir=tmp_path)
+    store.create_draft(user_notes="No Leak")
+    app = create_app(settings=settings, draft_store=store)
+    client = TestClient(app)
+
+    res = client.get("/api/backup/export")
+    assert res.status_code == 200
+    assert list(tmp_path.glob("*.zip")) == []
+
+
+def test_restore_prunes_stale_image_folders(tmp_path: Path):
+    data_a = tmp_path / "a"
+    data_b = tmp_path / "b"
+    store_a = DraftStore(data_dir=data_a, image_service=ImageService(data_dir=data_a))
+    d_a = store_a.create_draft(user_notes="Keep")
+    store_a.add_images(d_a.id, [("a.jpg", _create_sample_jpeg())])
+    archive = store_a.create_backup_archive()
+
+    store_b = DraftStore(data_dir=data_b, image_service=ImageService(data_dir=data_b))
+    d_stale = store_b.create_draft(user_notes="Stale")
+    store_b.add_images(d_stale.id, [("stale.jpg", _create_sample_jpeg())])
+    assert (data_b / "images" / d_stale.id).exists()
+
+    store_b.restore_backup_archive(archive)
+    assert not (data_b / "images" / d_stale.id).exists()
+    assert (data_b / "images" / d_a.id).exists()
+

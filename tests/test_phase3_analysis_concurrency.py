@@ -134,3 +134,28 @@ async def test_global_analysis_semaphore_throttles_concurrency(temp_data_dir: Pa
 
     assert max_observed_concurrent <= 2
 
+
+def test_merge_preserves_concurrent_market_sources(temp_data_dir: Path):
+    from backend.main import merge_analysis_results
+    from backend.models import MarketSourceStats
+
+    storage = StorageService(data_dir=temp_data_dir)
+    base = storage.create_draft(user_notes="Camera")
+    current = base.model_copy(deep=True)
+    current.price_analysis.market_sources["ricardo"] = MarketSourceStats(
+        source_id="ricardo",
+        label="Ricardo.ch Suche",
+        currency="CHF",
+        sample_count=5,
+        median_price=120.0,
+        median_chf=120.0,
+    )
+    analyzed = base.model_copy(deep=True)
+    analyzed.ricardo.title = "AI Title"
+    analyzed.ricardo.description = "AI Description"
+
+    merged = merge_analysis_results(base=base, current=current, analyzed=analyzed)
+    assert "ricardo" in merged.price_analysis.market_sources
+    assert merged.price_analysis.market_sources["ricardo"].median_price == 120.0
+    assert merged.price_analysis.prices_fetched_via_extension is True
+

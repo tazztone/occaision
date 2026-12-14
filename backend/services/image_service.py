@@ -1,4 +1,5 @@
 import io
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -30,6 +31,20 @@ class ImageService:
         self._mask_extractor = mask_extractor
         self._rembg_model = rembg_model
         self._rembg_session = None
+        self._rembg_lock = threading.Lock()
+
+    def _save_atomic(self, img: Image.Image, target_path: Path, **save_kwargs) -> None:
+        tmp_path = target_path.with_name(f".{target_path.name}.tmp.{uuid.uuid4().hex[:8]}")
+        try:
+            img.save(tmp_path, **save_kwargs)
+            tmp_path.replace(target_path)
+        except Exception:
+            try:
+                if tmp_path.exists() and not tmp_path.is_symlink():
+                    tmp_path.unlink()
+            except OSError:
+                pass
+            raise
 
     def clean_and_orient(self, raw_bytes: bytes) -> Image.Image:
         """Open, orient according to EXIF, convert to RGB, and discard all metadata."""
@@ -68,17 +83,31 @@ class ImageService:
             return self._mask_extractor(img)
 
         import rembg
-        if self._rembg_session is None:
-            logger.info(f"[ImageService] Initialisiere rembg KI-Modell '{self._rembg_model}'...")
-            t_sess = time.time()
-            self._rembg_session = rembg.new_session(self._rembg_model)
-            logger.info(f"[ImageService] rembg KI-Modell initialisiert in {time.time() - t_sess:.2f}s.")
+        with self._rembg_lock:
+            if self._rembg_session is None:
+                logger.info(f"[ImageService] Initialisiere rembg KI-Modell '{self._rembg_model}'...")
+                t_sess = time.time()
+                self._rembg_session = rembg.new_session(self._rembg_model)
+                logger.info(f"[ImageService] rembg KI-Modell initialisiert in {time.time() - t_sess:.2f}s.")
+            session = self._rembg_session
 
         logger.info(f"[ImageService] Berechne KI-Maske (rembg) für Bild ({img.width}x{img.height}px)...")
         t_rem = time.time()
-        rgba = rembg.remove(img, session=self._rembg_session)
+        rgba = rembg.remove(img, session=session)
         logger.info(f"[ImageService] KI-Maske erfolgreich berechnet in {time.time() - t_rem:.2f}s.")
         return rgba
+
+    def _get_or_create_alpha_mask(self, draft_img_dir: Path, image_id: str, opt_img: Image.Image) -> Image.Image:
+        """Load cached foreground alpha mask or compute once via rembg/mask_extractor."""
+        mask_path = resolve_safe_path(draft_img_dir, f"{image_id}_mask.png")
+        if mask_path.exists():
+            with Image.open(mask_path) as cached:
+                return cached.convert("L").copy()
+
+        rgba = self.extract_foreground(opt_img)
+        alpha = rgba.split()[3]
+        self._save_atomic(alpha, mask_path, format="PNG")
+        return alpha
 
     def _get_draft_image_dir(self, draft_id: str) -> Path:
         validate_identifier(draft_id, "draft_id")
@@ -103,9 +132,9 @@ class ImageService:
 
         created_paths: list[Path] = []
         try:
-            opt_img.save(opt_path, format="JPEG", quality=90, optimize=True)
+            self._save_atomic(opt_img, opt_path, format="JPEG", quality=90, optimize=True)
             created_paths.append(opt_path)
-            ai_img.save(ai_path, format="JPEG", quality=85, optimize=True)
+            self._save_atomic(ai_img, ai_path, format="JPEG", quality=85, optimize=True)
             created_paths.append(ai_path)
         except Exception:
             for p in created_paths:
@@ -150,19 +179,11 @@ class ImageService:
         logger.info(f"[ImageService] Starte Hintergrundentfernung für Bild {image_id} (Draft: {draft_id})...")
         t0 = time.time()
         with Image.open(opt_path) as opt_img:
-            rgba = self.extract_foreground(opt_img)
+            alpha = self._get_or_create_alpha_mask(draft_img_dir, image_id, opt_img)
             # Composite foreground onto clean neutral light-gray/white (#F8F9FA) canvas
-            bg = Image.new("RGB", rgba.size, (248, 249, 250))
-            bg.paste(rgba, mask=rgba.split()[3])
-            try:
-                bg.save(cutout_path, format="JPEG", quality=90, optimize=True)
-            except Exception:
-                try:
-                    if cutout_path.exists() and not cutout_path.is_symlink():
-                        cutout_path.unlink()
-                except OSError:
-                    pass
-                raise
+            bg = Image.new("RGB", opt_img.size, (248, 249, 250))
+            bg.paste(opt_img, mask=alpha)
+            self._save_atomic(bg, cutout_path, format="JPEG", quality=90, optimize=True)
             elapsed = time.time() - t0
             logger.info(f"[ImageService] Hintergrund erfolgreich entfernt in {elapsed:.2f}s -> {cutout_path.name}")
             return cutout_path
@@ -183,18 +204,10 @@ class ImageService:
         logger.info(f"[ImageService] Starte Weichzeichnen (Blur) für Bild {image_id} (Draft: {draft_id})...")
         t0 = time.time()
         with Image.open(opt_path) as opt_img:
-            rgba = self.extract_foreground(opt_img)
+            alpha = self._get_or_create_alpha_mask(draft_img_dir, image_id, opt_img)
             blurred_bg = opt_img.filter(ImageFilter.GaussianBlur(radius=18))
-            composited = Image.composite(opt_img, blurred_bg, rgba.split()[3])
-            try:
-                composited.save(blurred_path, format="JPEG", quality=90, optimize=True)
-            except Exception:
-                try:
-                    if blurred_path.exists() and not blurred_path.is_symlink():
-                        blurred_path.unlink()
-                except OSError:
-                    pass
-                raise
+            composited = Image.composite(opt_img, blurred_bg, alpha)
+            self._save_atomic(composited, blurred_path, format="JPEG", quality=90, optimize=True)
             elapsed = time.time() - t0
             logger.info(f"[ImageService] Hintergrund erfolgreich weichgezeichnet in {elapsed:.2f}s -> {blurred_path.name}")
             return blurred_path
@@ -205,7 +218,7 @@ class ImageService:
         logger.info(f"[ImageService] Lösche Bilddateien für {image_id} (Draft: {draft_id})...")
         draft_img_dir = self._get_draft_image_dir(draft_id)
         deleted_any = False
-        known_suffixes = ["optimized.jpg", "ai.jpg", "cutout.jpg", "blurred.jpg"]
+        known_suffixes = ["optimized.jpg", "ai.jpg", "cutout.jpg", "blurred.jpg", "mask.png"]
         for suffix in known_suffixes:
             p = resolve_safe_path(draft_img_dir, f"{image_id}_{suffix}")
             if p.exists() and p.is_file() and not p.is_symlink():

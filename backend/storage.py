@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from backend import __version__
 from backend.config import get_logger
 from backend.models import (
     Draft,
@@ -460,6 +461,16 @@ class DraftStore:
             self._write_json_atomic(self.drafts_file, merged_list)
             return {"imported_count": imported_count, "total_count": len(merged_list)}
 
+    def _hash_file_streaming(self, file_path: Path, chunk_size: int = 65536) -> str:
+        h = hashlib.sha256()
+        with open(file_path, "rb") as f:
+            while True:
+                chunk = f.read(chunk_size)
+                if not chunk:
+                    break
+                h.update(chunk)
+        return h.hexdigest()
+
     def create_backup_archive(self, target_path: Optional[Path] = None) -> Path:
         """Create a complete, photo-inclusive ZIP backup archive containing drafts, settings, images, and manifest with checksums."""
         now_str = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
@@ -475,17 +486,12 @@ class DraftStore:
             drafts_bytes = json.dumps(drafts_raw, indent=2, ensure_ascii=False).encode("utf-8")
             settings_bytes = json.dumps(settings.model_dump(), indent=2, ensure_ascii=False).encode("utf-8")
 
-            files_map: Dict[str, bytes] = {
-                "drafts.json": drafts_bytes,
-                "settings.json": settings_bytes,
-            }
-
             checksums: Dict[str, str] = {
                 "drafts.json": hashlib.sha256(drafts_bytes).hexdigest(),
                 "settings.json": hashlib.sha256(settings_bytes).hexdigest(),
             }
 
-            # Collect all image files
+            image_entries: List[Tuple[str, Path]] = []
             if self.images_dir.exists():
                 for draft_folder in self.images_dir.iterdir():
                     if draft_folder.is_dir() and not draft_folder.is_symlink():
@@ -496,25 +502,27 @@ class DraftStore:
                         for img_file in draft_folder.iterdir():
                             if img_file.is_file() and not img_file.is_symlink():
                                 rel_path = f"images/{draft_folder.name}/{img_file.name}"
-                                b = img_file.read_bytes()
-                                files_map[rel_path] = b
-                                checksums[rel_path] = hashlib.sha256(b).hexdigest()
+                                checksums[rel_path] = self._hash_file_streaming(img_file)
+                                image_entries.append((rel_path, img_file))
 
             manifest = {
                 "format": "occaision_backup_v1",
                 "version": 1,
-                "app_version": "1.1.0",
+                "app_version": __version__,
                 "exported_at": datetime.now(timezone.utc).isoformat(),
                 "files": checksums,
             }
             manifest_bytes = json.dumps(manifest, indent=2, ensure_ascii=False).encode("utf-8")
 
-            with tempfile.NamedTemporaryFile("wb", dir=str(self.data_dir), delete=False, suffix=".zip") as tf:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile("wb", dir=str(dest.parent), delete=False, suffix=".zip") as tf:
                 temp_zip_path = Path(tf.name)
                 with zipfile.ZipFile(tf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
                     zf.writestr("manifest.json", manifest_bytes)
-                    for path_str, data_bytes in files_map.items():
-                        zf.writestr(path_str, data_bytes)
+                    zf.writestr("drafts.json", drafts_bytes)
+                    zf.writestr("settings.json", settings_bytes)
+                    for rel_path, img_file in image_entries:
+                        zf.write(img_file, arcname=rel_path)
 
             temp_zip_path.replace(dest)
             return dest
@@ -618,10 +626,13 @@ class DraftStore:
                     if settings_file.exists():
                         shutil.copy2(settings_file, self.settings_file)
 
-                    # Apply images
+                    # Apply images (replace existing set cleanly so stale folders don't linger)
                     staged_images = staging_dir / "images"
+                    self.images_dir.mkdir(parents=True, exist_ok=True)
+                    for existing_dir in list(self.images_dir.iterdir()):
+                        if existing_dir.is_dir() and not existing_dir.is_symlink() and existing_dir.name not in seen_draft_ids:
+                            shutil.rmtree(existing_dir, ignore_errors=True)
                     if staged_images.exists():
-                        self.images_dir.mkdir(parents=True, exist_ok=True)
                         for d_dir in staged_images.iterdir():
                             if d_dir.is_dir():
                                 dest_d = resolve_safe_path(self.images_dir, d_dir.name)

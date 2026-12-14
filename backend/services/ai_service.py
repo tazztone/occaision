@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import json
 import math
@@ -640,7 +641,7 @@ class AIService:
         for p in image_paths:
             if p.exists():
                 try:
-                    img_bytes = p.read_bytes()
+                    img_bytes = await asyncio.to_thread(p.read_bytes)
                     image_bytes_list.append(img_bytes)
                     part = types.Part.from_bytes(data=img_bytes, mime_type="image/jpeg")
                     contents.append(part)
