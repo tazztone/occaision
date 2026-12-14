@@ -24,6 +24,7 @@
       <header class="main-header">
         <h1 id="active-draft-title">Kein Entwurf ausgewählt</h1>
         <div class="header-actions">
+          <span id="extension-status-pill" class="status-pill status-pill-muted" title="Status der Browser-Extension">Standalone-Modus</span>
           <label for="draft-status-select">Status:</label>
           <select id="draft-status-select">
             <option value="draft">Entwurf</option>
@@ -34,6 +35,22 @@
           <button id="btn-settings" class="btn btn-secondary" title="Einstellungen">⚙️ Einstellungen</button>
         </div>
       </header>
+
+      <!-- Inline Zero-Manual Setup Banner (auto-hidden when active provider key is configured) -->
+      <section id="onboarding-banner" class="card onboarding-banner hidden">
+        <div class="onboarding-row">
+          <div class="onboarding-text">
+            <strong>⚡ Schnellstart: KI-Key hinterlegen</strong>
+            <span class="field-hint">
+              Kostenlosen Key von <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a> einfügen (für <code>:free</code> unter <a href="https://openrouter.ai/settings/privacy" target="_blank" rel="noopener">Privacy</a> Free-Modelle aktivieren).
+            </span>
+          </div>
+          <div class="onboarding-input-group">
+            <input type="password" id="onboarding-openrouter-key" placeholder="sk-or-v1-..." autocomplete="off">
+            <button type="button" id="btn-onboarding-save" class="btn btn-primary">Speichern</button>
+          </div>
+        </div>
+      </section>
 
       <!-- Section 1: Inputs & Images -->
       <section class="card section-input">
@@ -94,8 +111,8 @@
         </div>
 
         <div class="action-bar">
-          <button id="btn-scrape-extension" class="btn btn-secondary btn-large">🔍 1. Preisrecherche über Extension (Optional)</button>
-          <button id="btn-analyze" class="btn btn-accent btn-large">⚡ 2. KI-Analyse starten</button>
+          <button id="btn-scrape-extension" class="btn btn-secondary btn-large hidden">🔍 Preisrecherche (Extension)</button>
+          <button id="btn-analyze" class="btn btn-accent btn-large">⚡ KI-Analyse starten</button>
           <br>
           <span id="analyze-spinner" class="spinner hidden">Analysiere Bilder & Marktdaten...</span>
           <span id="extension-scrape-status" class="field-hint"></span>
@@ -113,43 +130,8 @@
           <small>Du kannst oben weitere Fotos ergänzen und die KI-Analyse erneut starten.</small>
         </div>
 
-        <!-- Price Cards -->
+        <!-- Recommended Price Cards (always visible) -->
         <div id="price-summary" class="price-grid">
-          <div id="source-box-ebay_de_sold" class="price-box">
-            <span class="price-label">eBay DE (Gebraucht & Beendet)</span>
-            <span id="price-ebay-median" class="price-value">-</span>
-            <small id="price-ebay-count">0 Treffer</small>
-          </div>
-          <div id="source-box-kleinanzeigen" class="price-box">
-            <span class="price-label">Kleinanzeigen.de Suche</span>
-            <span id="price-kleinanzeigen-median" class="price-value">-</span>
-            <small id="price-kleinanzeigen-count">0 Treffer</small>
-          </div>
-          <div id="source-box-idealo" class="price-box">
-            <span class="price-label">Idealo.de Neupreis</span>
-            <span id="price-idealo-median" class="price-value">-</span>
-            <small id="price-idealo-count">0 Treffer</small>
-          </div>
-          <div id="source-box-ricardo" class="price-box">
-            <span class="price-label">Ricardo.ch Suche</span>
-            <span id="price-ricardo-median" class="price-value">-</span>
-            <small id="price-ricardo-count">0 Treffer</small>
-          </div>
-          <div id="source-box-toppreise" class="price-box">
-            <span class="price-label">Toppreise.ch Neupreis</span>
-            <span id="price-toppreise-median" class="price-value">-</span>
-            <small id="price-toppreise-count">0 Treffer</small>
-          </div>
-          <div id="source-box-digitec" class="price-box">
-            <span class="price-label">Digitec/Galaxus Suche</span>
-            <span id="price-digitec-median" class="price-value">-</span>
-            <small id="price-digitec-count">0 Treffer</small>
-          </div>
-          <div id="source-box-tutti" class="price-box">
-            <span class="price-label">Tutti.ch Suche</span>
-            <span id="price-tutti-median" class="price-value">-</span>
-            <small id="price-tutti-count">0 Treffer</small>
-          </div>
           <div class="price-box">
             <span class="price-label">CH Neupreis-Anker (KI/Ext)</span>
             <span id="price-ch-new" class="price-value">-</span>
@@ -184,6 +166,48 @@
           </div>
         </div>
 
+        <!-- Raw Market Source Details (collapsed by default) -->
+        <details id="raw-sources-details" class="raw-sources-details">
+          <summary>Marktquellen-Details anzeigen (7 Quellen)</summary>
+          <div class="price-grid raw-sources-grid">
+            <div id="source-box-ebay_de_sold" class="price-box">
+              <span class="price-label">eBay DE (Gebraucht & Beendet)</span>
+              <span id="price-ebay-median" class="price-value">-</span>
+              <small id="price-ebay-count">0 Treffer</small>
+            </div>
+            <div id="source-box-kleinanzeigen" class="price-box">
+              <span class="price-label">Kleinanzeigen.de Suche</span>
+              <span id="price-kleinanzeigen-median" class="price-value">-</span>
+              <small id="price-kleinanzeigen-count">0 Treffer</small>
+            </div>
+            <div id="source-box-idealo" class="price-box">
+              <span class="price-label">Idealo.de Neupreis</span>
+              <span id="price-idealo-median" class="price-value">-</span>
+              <small id="price-idealo-count">0 Treffer</small>
+            </div>
+            <div id="source-box-ricardo" class="price-box">
+              <span class="price-label">Ricardo.ch Suche</span>
+              <span id="price-ricardo-median" class="price-value">-</span>
+              <small id="price-ricardo-count">0 Treffer</small>
+            </div>
+            <div id="source-box-toppreise" class="price-box">
+              <span class="price-label">Toppreise.ch Neupreis</span>
+              <span id="price-toppreise-median" class="price-value">-</span>
+              <small id="price-toppreise-count">0 Treffer</small>
+            </div>
+            <div id="source-box-digitec" class="price-box">
+              <span class="price-label">Digitec/Galaxus Suche</span>
+              <span id="price-digitec-median" class="price-value">-</span>
+              <small id="price-digitec-count">0 Treffer</small>
+            </div>
+            <div id="source-box-tutti" class="price-box">
+              <span class="price-label">Tutti.ch Suche</span>
+              <span id="price-tutti-median" class="price-value">-</span>
+              <small id="price-tutti-count">0 Treffer</small>
+            </div>
+          </div>
+        </details>
+
         <div class="price-reasoning">
           <strong>Begründung der Preis-Strategie:</strong>
           <p id="price-reasoning-text">Noch keine Analyse durchgeführt.</p>
@@ -205,12 +229,21 @@
       </section>
 
       <!-- Section 3: Editable Platform Previews (Ricardo & Tutti) -->
-      <section class="card section-platforms">
-        <h2>3. Plattform-Vorschau & Feinschliff</h2>
+      <section id="section-platforms" class="card section-platforms">
+        <div class="section-platforms-header">
+          <h2>3. Plattform-Vorschau & Feinschliff</h2>
+          <div id="platform-tabs" class="platform-tabs" role="tablist" aria-label="Plattform-Ansicht">
+            <button type="button" class="platform-tab active" data-platform-tab="tutti">Tutti.ch</button>
+            <button type="button" class="platform-tab" data-platform-tab="ricardo">Ricardo.ch</button>
+            <button type="button" class="platform-tab" data-platform-tab="ebay_de">eBay.de</button>
+            <button type="button" class="platform-tab" data-platform-tab="kleinanzeigen">Kleinanzeigen.de</button>
+            <button type="button" class="platform-tab" data-platform-tab="all">Alle</button>
+          </div>
+        </div>
         
         <div class="platform-grid">
           <!-- Ricardo Column -->
-          <div class="platform-card ricardo-card">
+          <div class="platform-card ricardo-card" data-platform="ricardo">
             <div class="platform-header">
               <h3>Ricardo.ch</h3>
               <div class="platform-header-actions">
@@ -252,10 +285,15 @@
               <label for="ricardo-description">Beschreibung:</label>
               <textarea id="ricardo-description" rows="12"></textarea>
             </div>
+            <div class="platform-footer-actions">
+              <button type="button" class="btn btn-secondary btn-sm" data-copy-all="ricardo">📋 Alles kopieren</button>
+              <button type="button" class="btn btn-secondary btn-sm btn-share-platform hidden" data-share-platform="ricardo">📤 Teilen</button>
+              <a href="https://www.ricardo.ch/de/sell" target="_blank" rel="noopener" class="btn btn-primary btn-sm">↗ Inserat erstellen</a>
+            </div>
           </div>
 
           <!-- Tutti Column -->
-          <div class="platform-card tutti-card">
+          <div class="platform-card tutti-card" data-platform="tutti">
             <div class="platform-header">
               <h3>Tutti.ch</h3>
               <div class="platform-header-actions">
@@ -300,10 +338,15 @@
               </div>
               <textarea id="tutti-description" rows="12" maxlength="4000"></textarea>
             </div>
+            <div class="platform-footer-actions">
+              <button type="button" class="btn btn-secondary btn-sm" data-copy-all="tutti">📋 Alles kopieren</button>
+              <button type="button" class="btn btn-secondary btn-sm btn-share-platform hidden" data-share-platform="tutti">📤 Teilen</button>
+              <a href="https://www.tutti.ch/de/listings/new" target="_blank" rel="noopener" class="btn btn-primary btn-sm">↗ Inserat erstellen</a>
+            </div>
           </div>
 
           <!-- eBay.de Column -->
-          <div class="platform-card ebay-de-card">
+          <div class="platform-card ebay-de-card" data-platform="ebay_de">
             <div class="platform-header">
               <h3>eBay.de</h3>
               <div class="platform-header-actions">
@@ -359,10 +402,15 @@
               <label for="ebay-de-description">Beschreibung:</label>
               <textarea id="ebay-de-description" rows="12"></textarea>
             </div>
+            <div class="platform-footer-actions">
+              <button type="button" class="btn btn-secondary btn-sm" data-copy-all="ebay_de">📋 Alles kopieren</button>
+              <button type="button" class="btn btn-secondary btn-sm btn-share-platform hidden" data-share-platform="ebay_de">📤 Teilen</button>
+              <a href="https://www.ebay.de/sl/sell" target="_blank" rel="noopener" class="btn btn-primary btn-sm">↗ Inserat erstellen</a>
+            </div>
           </div>
 
           <!-- Kleinanzeigen.de Column -->
-          <div class="platform-card kleinanzeigen-card">
+          <div class="platform-card kleinanzeigen-card" data-platform="kleinanzeigen">
             <div class="platform-header">
               <h3>Kleinanzeigen.de</h3>
               <div class="platform-header-actions">
@@ -413,6 +461,11 @@
             <div class="form-group">
               <label for="kleinanzeigen-description">Beschreibung:</label>
               <textarea id="kleinanzeigen-description" rows="12"></textarea>
+            </div>
+            <div class="platform-footer-actions">
+              <button type="button" class="btn btn-secondary btn-sm" data-copy-all="kleinanzeigen">📋 Alles kopieren</button>
+              <button type="button" class="btn btn-secondary btn-sm btn-share-platform hidden" data-share-platform="kleinanzeigen">📤 Teilen</button>
+              <a href="https://www.kleinanzeigen.de/p-anzeige-aufgeben.html" target="_blank" rel="noopener" class="btn btn-primary btn-sm">↗ Inserat erstellen</a>
             </div>
           </div>
         </div>

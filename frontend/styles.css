@@ -835,3 +835,142 @@ textarea:focus {
 .toast-close-btn:hover {
   opacity: 1;
 }
+
+/* Status Pill, Onboarding Banner, Platform Tabs & Footer Actions */
+.status-pill {
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.status-pill-ok {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.status-pill-muted {
+  background: #e2e8f0;
+  color: #475569;
+}
+
+.onboarding-banner {
+  border-left: 4px solid var(--primary);
+  background: #eff6ff;
+  margin-bottom: 16px;
+}
+
+.onboarding-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.onboarding-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 280px;
+}
+
+.onboarding-input-group {
+  display: flex;
+  gap: 8px;
+  flex: 1 1 260px;
+  max-width: 420px;
+}
+
+.onboarding-input-group input {
+  flex: 1;
+  min-width: 0;
+}
+
+.raw-sources-details {
+  margin-top: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 8px 12px;
+  background: var(--bg-main);
+}
+
+.raw-sources-details summary {
+  cursor: pointer;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.raw-sources-grid {
+  margin-top: 12px;
+}
+
+.section-platforms-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.section-platforms-header h2 {
+  margin-bottom: 0;
+}
+
+.platform-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.platform-tab {
+  border: 1px solid var(--border);
+  background: var(--bg-main);
+  color: var(--text-main);
+  border-radius: 999px;
+  padding: 6px 14px;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.platform-tab:hover {
+  border-color: var(--primary);
+}
+
+.platform-tab.active {
+  background: var(--primary);
+  color: #ffffff;
+  border-color: var(--primary);
+}
+
+.platform-footer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.platform-footer-actions a.btn {
+  text-decoration: none;
+  display: inline-flex;
+  align-items: center;
+}
+
+.btn-dirty {
+  border-color: #d97706 !important;
+  color: #b45309 !important;
+  background: #fef3c7 !important;
+}
+
+.btn-saved {
+  border-color: var(--success) !important;
+  color: #065f46 !important;
+  background: #ecfdf5 !important;
+}

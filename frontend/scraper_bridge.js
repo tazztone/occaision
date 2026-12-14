@@ -1,5 +1,48 @@
 // OccAIsion Frontend <-> Extension Price Scraper Bridge
 
+function detectExtension(timeoutMs = 600) {
+  if (typeof document !== "undefined" && document.documentElement && document.documentElement.dataset && document.documentElement.dataset.occaisionExtension === "installed") {
+    return Promise.resolve(true);
+  }
+  if (typeof window === "undefined" || typeof window.addEventListener !== "function") {
+    return Promise.resolve(false);
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    function finish(found) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      window.removeEventListener("message", onPong);
+      resolve(found);
+    }
+    function onPong(event) {
+      if (!event || !event.data) return;
+      let msg = event.data;
+      if (typeof msg === "string") {
+        try {
+          msg = JSON.parse(msg);
+        } catch (_) {
+          return;
+        }
+      }
+      if (msg && msg.type === "OCCAISION_PONG") {
+        finish(true);
+      }
+    }
+    const timer = setTimeout(() => finish(false), timeoutMs);
+    window.addEventListener("message", onPong);
+    try {
+      const targetOrigin = (window.location && window.location.origin && window.location.origin !== "null")
+        ? window.location.origin
+        : "*";
+      window.postMessage(JSON.stringify({ type: "OCCAISION_PING" }), targetOrigin);
+    } catch (_) {
+      finish(false);
+    }
+  });
+}
+
 async function scrapePricesViaExtension() {
   if (!currentDraft) {
     await ensureDraft();

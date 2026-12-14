@@ -103,6 +103,12 @@ const kleinanzeigenDescription = document.getElementById("kleinanzeigen-descript
 
 // Settings Modal DOM Elements
 const btnSettings = document.getElementById("btn-settings");
+const extensionStatusPill = document.getElementById("extension-status-pill");
+const onboardingBanner = document.getElementById("onboarding-banner");
+const onboardingKeyInput = document.getElementById("onboarding-openrouter-key");
+const btnOnboardingSave = document.getElementById("btn-onboarding-save");
+const platformTabsEl = document.getElementById("platform-tabs");
+const sectionPlatformsEl = document.getElementById("section-platforms");
 const settingsModal = document.getElementById("settings-modal");
 const btnCloseSettings = document.getElementById("btn-close-settings");
 const btnCancelSettings = document.getElementById("btn-cancel-settings");
@@ -142,6 +148,214 @@ const showToast = (typeof window !== "undefined" && typeof window.showToast === 
     };
 
 let systemConfig = null;
+let autoSaveTimer = null;
+let isDirty = false;
+let isSaving = false;
+let isAnalyzing = false;
+
+async function copyText(text) {
+  if (!text) return false;
+  if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (_) {}
+  }
+  if (typeof document !== "undefined" && typeof document.createElement === "function") {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    let ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch (_) {}
+    document.body.removeChild(ta);
+    return ok;
+  }
+  return false;
+}
+
+function setSaveButtonState(state) {
+  if (!btnSaveDraft) return;
+  btnSaveDraft.classList.remove("btn-dirty", "btn-saved");
+  if (state === "dirty") {
+    btnSaveDraft.textContent = "● Ungespeichert";
+    btnSaveDraft.classList.add("btn-dirty");
+  } else if (state === "saving") {
+    btnSaveDraft.textContent = "Speichert...";
+  } else if (state === "saved") {
+    btnSaveDraft.textContent = "✓ Gespeichert";
+    btnSaveDraft.classList.add("btn-saved");
+  } else {
+    btnSaveDraft.textContent = "Änderungen speichern";
+  }
+}
+
+function scheduleAutoSave() {
+  if (!currentDraft || isAnalyzing) return;
+  isDirty = true;
+  setSaveButtonState("dirty");
+  if (autoSaveTimer) clearTimeout(autoSaveTimer);
+  autoSaveTimer = setTimeout(() => {
+    autoSaveTimer = null;
+    if (isDirty && !isAnalyzing) {
+      saveDraft({ silent: true });
+    }
+  }, 1500);
+}
+
+async function saveDraft({ silent = false } = {}) {
+  if (autoSaveTimer) {
+    clearTimeout(autoSaveTimer);
+    autoSaveTimer = null;
+  }
+  if (isSaving) return false;
+  if (!currentDraft) {
+    await ensureDraft();
+  }
+  if (!currentDraft) return false;
+  syncDraftFromForm();
+  isSaving = true;
+  setSaveButtonState("saving");
+  try {
+    currentDraft = await api.updateDraft(currentDraft);
+    isDirty = false;
+    setSaveButtonState("saved");
+    const idx = drafts.findIndex(d => d.id === currentDraft.id);
+    if (idx >= 0) {
+      drafts[idx] = currentDraft;
+    } else {
+      drafts.unshift(currentDraft);
+    }
+    renderDraftList();
+    if (activeDraftTitleEl) {
+      activeDraftTitleEl.textContent = currentDraft.identified_product || currentDraft.user_notes || (currentDraft.tutti && currentDraft.tutti.title) || "Entwurf bearbeiten";
+    }
+    if (!silent) {
+      populateForm();
+      showToast("Entwurf erfolgreich gespeichert!", "success");
+    }
+    return true;
+  } catch (err) {
+    setSaveButtonState("dirty");
+    if (err.status === 409) {
+      showToast(
+        "Entwurf wurde anderweitig aktualisiert (Konflikt). Änderungen wurden nicht überschrieben.",
+        "warning",
+        {
+          duration: 12000,
+          actionText: "Neu laden",
+          onAction: async () => {
+            if (currentDraft && currentDraft.id) {
+              await selectDraft(currentDraft.id);
+              showToast("Entwurf neu geladen.", "info");
+            }
+          }
+        }
+      );
+    } else if (!silent) {
+      console.error("Failed to save draft", err);
+      showToast(`Fehler beim Speichern: ${err.message}`, "error");
+    }
+    return false;
+  } finally {
+    isSaving = false;
+  }
+}
+
+function applyPlatformTab(platform) {
+  const valid = ["tutti", "ricardo", "ebay_de", "kleinanzeigen", "all"];
+  const active = valid.includes(platform) ? platform : "tutti";
+  if (typeof document.querySelectorAll === "function") {
+    document.querySelectorAll(".platform-tab").forEach(tab => {
+      tab.classList.toggle("active", tab.getAttribute("data-platform-tab") === active);
+    });
+    document.querySelectorAll(".platform-card[data-platform]").forEach(card => {
+      const p = card.getAttribute("data-platform");
+      card.classList.toggle("hidden", active !== "all" && p !== active);
+    });
+  }
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem("occaision_platform_tab", active);
+    }
+  } catch (_) {}
+}
+
+function formatPlatformListing(platform) {
+  if (platform === "tutti") {
+    const title = tuttiTitle ? tuttiTitle.value.trim() : "";
+    const price = tuttiPrice && tuttiPrice.value ? `CHF ${Math.round(parseFloat(tuttiPrice.value) || 0)}.-` : "";
+    const desc = tuttiDescription ? tuttiDescription.value.trim() : "";
+    return { title, text: [title, price, "", desc].filter((v, i) => i !== 2 || (title || price)).join("\n").trim() };
+  }
+  if (platform === "ricardo") {
+    const title = ricardoTitle ? ricardoTitle.value.trim() : "";
+    const start = ricardoStartPrice && ricardoStartPrice.value ? `Start: CHF ${ricardoStartPrice.value}` : "";
+    const buy = ricardoBuyNowPrice && ricardoBuyNowPrice.value ? `Sofortkauf: CHF ${ricardoBuyNowPrice.value}` : "";
+    const desc = ricardoDescription ? ricardoDescription.value.trim() : "";
+    return { title, text: [title, [start, buy].filter(Boolean).join(" | "), "", desc].filter(Boolean).join("\n").trim() };
+  }
+  if (platform === "ebay_de") {
+    const title = ebayDeTitle ? ebayDeTitle.value.trim() : "";
+    const buy = ebayDeBuyNowPrice && ebayDeBuyNowPrice.value ? `EUR ${ebayDeBuyNowPrice.value}` : "";
+    const desc = ebayDeDescription ? ebayDeDescription.value.trim() : "";
+    return { title, text: [title, buy, "", desc].filter(Boolean).join("\n").trim() };
+  }
+  const title = kleinanzeigenTitle ? kleinanzeigenTitle.value.trim() : "";
+  const price = kleinanzeigenPrice && kleinanzeigenPrice.value ? `EUR ${kleinanzeigenPrice.value}` : "";
+  const desc = kleinanzeigenDescription ? kleinanzeigenDescription.value.trim() : "";
+  return { title, text: [title, price, "", desc].filter(Boolean).join("\n").trim() };
+}
+
+async function sharePlatformListing(platform) {
+  const { title, text } = formatPlatformListing(platform);
+  if (!text) {
+    showToast("Noch kein Inserate-Text vorhanden.", "warning");
+    return;
+  }
+  if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+    try {
+      const shareData = { title: title || "OccAIsion Inserat", text };
+      if (currentDraft && Array.isArray(currentDraft.images) && currentDraft.images.length > 0 && typeof File !== "undefined") {
+        const files = [];
+        for (const img of currentDraft.images.slice(0, 5)) {
+          try {
+            const resp = await fetch(`/api/drafts/${encodeURIComponent(currentDraft.id)}/images/${encodeURIComponent(img.id)}/active`);
+            if (resp.ok) {
+              const blob = await resp.blob();
+              files.push(new File([blob], `${img.id}.jpg`, { type: blob.type || "image/jpeg" }));
+            }
+          } catch (_) {}
+        }
+        if (files.length > 0 && typeof navigator.canShare === "function" && navigator.canShare({ files })) {
+          shareData.files = files;
+        }
+      }
+      await navigator.share(shareData);
+      return;
+    } catch (err) {
+      if (err && err.name === "AbortError") return;
+    }
+  }
+  const copied = await copyText(text);
+  showToast(copied ? "Inserat in Zwischenablage kopiert." : "Teilen nicht verfügbar.", copied ? "info" : "warning");
+}
+
+function updateExtensionUI(installed) {
+  if (extensionStatusPill) {
+    extensionStatusPill.textContent = installed ? "✓ Extension aktiv" : "Standalone-Modus";
+    extensionStatusPill.classList.toggle("status-pill-ok", installed);
+    extensionStatusPill.classList.toggle("status-pill-muted", !installed);
+  }
+  if (btnScrapeExtension) {
+    btnScrapeExtension.classList.toggle("hidden", !installed);
+  }
+}
 
 async function init() {
   try {
@@ -160,6 +374,22 @@ async function init() {
   await loadSystemConfig();
   await loadDrafts();
   setupEventListeners();
+
+  let savedTab = "tutti";
+  try {
+    if (typeof localStorage !== "undefined") {
+      savedTab = localStorage.getItem("occaision_platform_tab") || "tutti";
+    }
+  } catch (_) {}
+  applyPlatformTab(savedTab);
+
+  if (typeof navigator !== "undefined" && typeof navigator.share === "function" && typeof document.querySelectorAll === "function") {
+    document.querySelectorAll(".btn-share-platform").forEach(btn => btn.classList.remove("hidden"));
+  }
+
+  if (typeof detectExtension === "function") {
+    detectExtension(600).then(updateExtensionUI).catch(() => updateExtensionUI(false));
+  }
 }
 
 async function loadSystemConfig() {
@@ -237,6 +467,13 @@ function updateKeyStatusUI() {
       cfgOpenRouterKeyStatus.textContent = "⚠️ Kein OpenRouter API-Key hinterlegt";
       cfgOpenRouterKeyStatus.className = "key-status-indicator warn";
     }
+  }
+  if (onboardingBanner && systemConfig) {
+    const prov = (systemConfig.ai_provider || "gemini").toLowerCase();
+    const activeConfigured = prov === "openrouter"
+      ? Boolean(systemConfig.openrouter_api_key_configured)
+      : Boolean(systemConfig.gemini_api_key_configured);
+    onboardingBanner.classList.toggle("hidden", activeConfigured);
   }
 }
 
@@ -428,7 +665,7 @@ function renderDraftList() {
     item.className = `draft-item ${currentDraft && currentDraft.id === d.id ? "active" : ""}`;
     item.addEventListener("click", () => selectDraft(d.id));
 
-    const title = d.identified_product || d.user_notes || d.ricardo.title || "Neuer Entwurf";
+    const title = d.identified_product || d.user_notes || (d.tutti && d.tutti.title) || d.ricardo.title || "Neuer Entwurf";
     const statusClass = `status-${d.status}`;
     const dateStr = new Date(d.updated_at).toLocaleDateString("de-CH", { hour: "2-digit", minute: "2-digit" });
 
@@ -472,8 +709,16 @@ function renderDraftList() {
 }
 
 async function selectDraft(draftId) {
+  if (isDirty && currentDraft && currentDraft.id !== draftId && !isAnalyzing) {
+    await saveDraft({ silent: true });
+  } else if (autoSaveTimer) {
+    clearTimeout(autoSaveTimer);
+    autoSaveTimer = null;
+  }
   try {
     currentDraft = await api.getDraft(draftId);
+    isDirty = false;
+    setSaveButtonState("idle");
     populateForm();
     renderDraftList();
   } catch (err) {
@@ -726,39 +971,56 @@ function setupEventListeners() {
     kleinanzeigenTitle.oninput = () => updateCharCounter(kleinanzeigenTitle, kleinanzeigenTitleCount, 65);
   }
 
-  btnSaveDraft.onclick = async () => {
-    if (!currentDraft) {
-      await ensureDraft();
-    }
-    if (!currentDraft) return;
-    syncDraftFromForm();
-    try {
-      currentDraft = await api.updateDraft(currentDraft);
-      await loadDrafts();
-      populateForm();
-      showToast("Entwurf erfolgreich gespeichert!", "success");
-    } catch (err) {
-      if (err.status === 409) {
-        showToast(
-          "Entwurf wurde anderweitig aktualisiert (Konflikt). Änderungen wurden nicht überschrieben.",
-          "warning",
-          {
-            duration: 12000,
-            actionText: "Neu laden",
-            onAction: async () => {
-              if (currentDraft && currentDraft.id) {
-                await selectDraft(currentDraft.id);
-                showToast("Entwurf neu geladen.", "info");
-              }
-            }
-          }
-        );
-      } else {
-        console.error("Failed to save draft", err);
-        showToast(`Fehler beim Speichern: ${err.message}`, "error");
+  btnSaveDraft.onclick = () => saveDraft({ silent: false });
+
+  if (btnOnboardingSave && onboardingKeyInput) {
+    btnOnboardingSave.onclick = async () => {
+      const key = onboardingKeyInput.value.trim();
+      if (!key) {
+        showToast("Bitte zuerst deinen OpenRouter API-Key einfügen.", "warning");
+        onboardingKeyInput.focus();
+        return;
       }
-    }
-  };
+      try {
+        btnOnboardingSave.disabled = true;
+        systemConfig = await api.updateConfig({
+          ai_provider: "openrouter",
+          openrouter_api_key: key,
+          openrouter_model: (systemConfig && systemConfig.openrouter_model) || "meta/muse-ember-1.1:free",
+        });
+        onboardingKeyInput.value = "";
+        if (cfgAiProvider) cfgAiProvider.value = systemConfig.ai_provider;
+        updateProviderVisibility();
+        updateKeyStatusUI();
+        showToast("OpenRouter API-Key gespeichert! Bereit für KI-Analyse.", "success");
+      } catch (err) {
+        showToast(`Speichern fehlgeschlagen: ${err.message}`, "error");
+      } finally {
+        btnOnboardingSave.disabled = false;
+      }
+    };
+  }
+
+  if (platformTabsEl) {
+    platformTabsEl.addEventListener("click", (e) => {
+      const tab = e.target && typeof e.target.closest === "function" ? e.target.closest("[data-platform-tab]") : null;
+      if (!tab) return;
+      applyPlatformTab(tab.getAttribute("data-platform-tab"));
+    });
+  }
+
+  const autoSaveFields = [
+    draftStatusSelect, productNameEl, userNotesEl, shippingPresetEl, deShippingPresetEl, offerTypeEl,
+    ricardoTitle, ricardoCondition, ricardoStartPrice, ricardoBuyNowPrice, ricardoDescription,
+    tuttiTitle, tuttiCategory, tuttiCondition, tuttiPrice, tuttiDescription,
+    ebayDeTitle, ebayDeCategory, ebayDeCondition, ebayDeOfferType, ebayDeStartPrice, ebayDeBuyNowPrice, ebayDeDescription,
+    kleinanzeigenTitle, kleinanzeigenCategory, kleinanzeigenCondition, kleinanzeigenPrice, kleinanzeigenPriceType, kleinanzeigenDescription,
+  ];
+  autoSaveFields.forEach(el => {
+    if (!el || typeof el.addEventListener !== "function") return;
+    const evt = el.tagName === "SELECT" ? "change" : "input";
+    el.addEventListener(evt, scheduleAutoSave);
+  });
 
   if (btnScrapeExtension) {
     btnScrapeExtension.onclick = scrapePricesViaExtension;
@@ -766,30 +1028,52 @@ function setupEventListeners() {
 
   if (typeof document.addEventListener === "function") {
     document.addEventListener("click", async (e) => {
-      const btn = e.target && typeof e.target.closest === "function" ? e.target.closest("[data-copy-target]") : null;
-      if (!btn) return;
-      const targetId = btn.getAttribute("data-copy-target");
-      const targetEl = targetId ? document.getElementById(targetId) : null;
-      if (!targetEl || !targetEl.value) return;
-      try {
-        await navigator.clipboard.writeText(targetEl.value);
-        showToast("In Zwischenablage kopiert.", "info");
-      } catch (err) {
-        showToast(`Kopieren fehlgeschlagen: ${err.message}`, "error");
+      if (!e.target || typeof e.target.closest !== "function") return;
+      const copyBtn = e.target.closest("[data-copy-target]");
+      if (copyBtn) {
+        const targetId = copyBtn.getAttribute("data-copy-target");
+        const targetEl = targetId ? document.getElementById(targetId) : null;
+        if (!targetEl || !targetEl.value) return;
+        const ok = await copyText(targetEl.value);
+        showToast(ok ? "In Zwischenablage kopiert." : "Kopieren fehlgeschlagen.", ok ? "info" : "error");
+        return;
+      }
+      const copyAllBtn = e.target.closest("[data-copy-all]");
+      if (copyAllBtn) {
+        const { text } = formatPlatformListing(copyAllBtn.getAttribute("data-copy-all"));
+        if (!text) {
+          showToast("Noch kein Inserate-Text vorhanden.", "warning");
+          return;
+        }
+        const ok = await copyText(text);
+        showToast(ok ? "Komplettes Inserat kopiert." : "Kopieren fehlgeschlagen.", ok ? "info" : "error");
+        return;
+      }
+      const shareBtn = e.target.closest("[data-share-platform]");
+      if (shareBtn) {
+        await sharePlatformListing(shareBtn.getAttribute("data-share-platform"));
       }
     });
   }
 
   btnAnalyze.onclick = async () => {
+    if (autoSaveTimer) {
+      clearTimeout(autoSaveTimer);
+      autoSaveTimer = null;
+    }
     if (!currentDraft) {
       await ensureDraft();
     }
     if (!currentDraft) return;
     syncDraftFromForm();
+    isAnalyzing = true;
     // Save draft first and sync updated revision to prevent 409 on subsequent saves if analyze fails
     try {
       currentDraft = await api.updateDraft(currentDraft);
+      isDirty = false;
+      setSaveButtonState("saved");
     } catch (saveErr) {
+      isAnalyzing = false;
       showToast(`Entwurf konnte vor der Analyse nicht gespeichert werden: ${saveErr.message}`, "error");
       return;
     }
@@ -805,7 +1089,11 @@ function setupEventListeners() {
       currentDraft = await api.analyzeDraft(currentDraft.id, analyzePayload);
       await loadDrafts();
       populateForm();
+      setSaveButtonState("saved");
       showToast("KI-Analyse abgeschlossen!", "success");
+      if (sectionPlatformsEl && typeof sectionPlatformsEl.scrollIntoView === "function") {
+        sectionPlatformsEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
     } catch (err) {
       console.error("Analysis error", err);
       showToast(`Analyse fehlgeschlagen: ${err.message}`, "error");
@@ -813,6 +1101,7 @@ function setupEventListeners() {
         openSettingsModal();
       }
     } finally {
+      isAnalyzing = false;
       btnAnalyze.disabled = false;
       analyzeSpinner.classList.add("hidden");
     }
