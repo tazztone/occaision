@@ -19,7 +19,7 @@ fi
 
 echo "🔨 Baue Firefox WebExtension..."
 cd "${EXTENSION_DIR}"
-zip -q -r "${ZIP_FILE}" manifest.json background.js content.js panel.css
+zip -q -r "${ZIP_FILE}" manifest.json background.js content.js panel.css lib scrapers autofill
 
 GREEN='\033[0;32m'
 BLUE='\033[0;34m'

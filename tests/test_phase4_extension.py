@@ -48,28 +48,29 @@ def test_manifest_v3_validity():
     war = manifest.get("web_accessible_resources", [])
     assert any("panel.css" in entry.get("resources", []) for entry in war)
 
-    # Assert all referenced files exist
-    assert (Path("extension") / "background.js").exists()
-    assert (Path("extension") / "content.js").exists()
+    # Assert all referenced files in manifest exist
+    for script_rel in manifest["background"]["scripts"]:
+        assert (Path("extension") / script_rel).exists(), f"Missing background script: {script_rel}"
+    for script_rel in manifest["content_scripts"][0]["js"]:
+        assert (Path("extension") / script_rel).exists(), f"Missing content script: {script_rel}"
     assert (Path("extension") / "panel.css").exists()
 
 
 def test_extension_js_syntax_and_xray_and_cors_safeguards():
-    bg_file = Path("extension/background.js")
-    content_file = Path("extension/content.js")
+    ext_dir = Path("extension")
+    all_js_files = sorted(ext_dir.rglob("*.js"))
+    assert all_js_files, "Expected extension JS files"
 
-    assert bg_file.exists()
-    assert content_file.exists()
+    # 1. Syntax check via Node.js across every extension module
+    for js_file in all_js_files:
+        res = subprocess.run(["node", "--check", str(js_file)], capture_output=True, text=True)
+        assert res.returncode == 0, f"Syntax error in {js_file}: {res.stderr}"
 
-    # 1. Syntax check via Node.js
-    res_bg = subprocess.run(["node", "--check", str(bg_file)], capture_output=True, text=True)
-    assert res_bg.returncode == 0, f"Syntax error in background.js: {res_bg.stderr}"
+    bg_files = [ext_dir / "background.js"] + sorted((ext_dir / "lib").glob("*.js")) + sorted((ext_dir / "scrapers").glob("*.js"))
+    content_files = [ext_dir / "content.js"] + sorted((ext_dir / "autofill").glob("*.js"))
 
-    res_content = subprocess.run(["node", "--check", str(content_file)], capture_output=True, text=True)
-    assert res_content.returncode == 0, f"Syntax error in content.js: {res_content.stderr}"
-
-    content_js_code = content_file.read_text(encoding="utf-8")
-    bg_js_code = bg_file.read_text(encoding="utf-8")
+    content_js_code = "\n".join(f.read_text(encoding="utf-8") for f in content_files)
+    bg_js_code = "\n".join(f.read_text(encoding="utf-8") for f in bg_files)
 
     # 2. CORS / CSP Safeguard: content.js must NEVER directly call fetch() to localhost/127.0.0.1
     assert 'fetch("http://127.0.0.1' not in content_js_code

@@ -22,7 +22,17 @@
     "default_title": "OccAIsion (Berechtigungen prüfen)"
   },
   "background": {
-    "scripts": ["background.js"]
+    "scripts": [
+      "lib/price_parser.js",
+      "scrapers/ebay.js",
+      "scrapers/kleinanzeigen.js",
+      "scrapers/ricardo.js",
+      "scrapers/tutti.js",
+      "scrapers/idealo.js",
+      "scrapers/toppreise.js",
+      "scrapers/digitec.js",
+      "background.js"
+    ]
   },
   "content_scripts": [
     {
@@ -34,7 +44,14 @@
         "*://*.ebay.de/*",
         "*://*.kleinanzeigen.de/*"
       ],
-      "js": ["content.js"],
+      "js": [
+        "autofill/dom.js",
+        "autofill/platforms.js",
+        "autofill/ricardo.js",
+        "autofill/tutti.js",
+        "autofill/ebay.js",
+        "content.js"
+      ],
       "run_at": "document_idle"
     }
   ],

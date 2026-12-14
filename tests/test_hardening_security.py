@@ -128,9 +128,10 @@ def test_dashboard_csp_header(temp_data_dir: Path):
 
 
 def test_content_js_safe_description_rendering():
-    content_js = Path("extension/content.js").read_text(encoding="utf-8")
-    assert "editable.innerHTML = htmlVal" not in content_js, "content.js must not assign unescaped innerHTML in setDescriptionValue"
-    assert "createTextNode" in content_js, "content.js must use createTextNode for safe multiline insertion"
+    content_files = [Path("extension/content.js")] + sorted(Path("extension/autofill").glob("*.js"))
+    content_js = "\n".join(f.read_text(encoding="utf-8") for f in content_files)
+    assert "editable.innerHTML = htmlVal" not in content_js, "content scripts must not assign unescaped innerHTML in setDescriptionValue"
+    assert "createTextNode" in content_js, "content scripts must use createTextNode for safe multiline insertion"
 
 
 def test_storage_revision_conflict_and_no_resurrection(temp_data_dir: Path):

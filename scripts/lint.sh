@@ -26,15 +26,9 @@ fi
 
 if command -v node &>/dev/null; then
     echo "🔍 Validating JavaScript syntax via Node.js..."
-    node -c "$WORKSPACE_DIR/extension/background.js"
-    node -c "$WORKSPACE_DIR/extension/content.js"
-    node -c "$WORKSPACE_DIR/frontend/app.js"
-    if [ -f "$WORKSPACE_DIR/frontend/api.js" ]; then
-        node -c "$WORKSPACE_DIR/frontend/api.js"
-    fi
-    if [ -f "$WORKSPACE_DIR/frontend/toast.js" ]; then
-        node -c "$WORKSPACE_DIR/frontend/toast.js"
-    fi
+    while IFS= read -r -d '' js_file; do
+        node -c "$js_file"
+    done < <(find "$WORKSPACE_DIR/extension" "$WORKSPACE_DIR/frontend" -type f -name "*.js" -print0)
     echo "✅ JavaScript syntax validation passed."
 else
     echo "⚠️ Warning: 'node' not found in PATH; skipping JS syntax checks." >&2
