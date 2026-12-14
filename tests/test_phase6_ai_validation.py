@@ -1,4 +1,6 @@
+import json
 from datetime import datetime, timezone
+from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
@@ -155,3 +157,86 @@ async def test_analyze_draft_leaves_incomplete_as_draft():
 
     assert res.status == DraftStatus.DRAFT
     assert "Bitte Vorderseite fotografieren" in res.missing_photo_hints
+
+
+def test_platform_registry_and_selective_system_instruction():
+    from backend.platforms import PLATFORMS, normalize_target_platforms
+    from backend.services.ai_service import build_system_instruction
+
+    assert set(PLATFORMS.keys()) == {"ricardo", "tutti", "ebay_de", "kleinanzeigen"}
+    assert normalize_target_platforms(["ricardo", "unknown"]) == ["ricardo"]
+
+    ch_prompt = build_system_instruction(["ricardo", "tutti"])
+    assert "ricardo_title" in ch_prompt
+    assert "tutti_title" in ch_prompt
+    assert "ebay_de_title" not in ch_prompt
+    assert "kleinanzeigen_title" not in ch_prompt
+
+    de_prompt = build_system_instruction(["ebay_de"])
+    assert "ebay_de_title" in de_prompt
+    assert "ricardo_title" not in de_prompt
+
+
+def test_get_generate_config_sets_response_schema_without_grounding():
+    from backend.services.ai_service import AIAnalysisResponse, AIService
+
+    svc = AIService(api_key="dummy", enable_search_grounding=True)
+    cfg_grounded = svc.get_generate_config(force_disable_grounding=False)
+    assert cfg_grounded.response_mime_type is None
+
+    cfg_structured = svc.get_generate_config(force_disable_grounding=True)
+    assert cfg_structured.response_mime_type == "application/json"
+    assert cfg_structured.response_schema is AIAnalysisResponse
+
+
+@pytest.mark.asyncio
+async def test_analyze_draft_selective_platforms_and_non_mutating(tmp_path: Path):
+    from unittest.mock import AsyncMock
+
+    from backend.models import Draft
+    from backend.services.ai_service import AIService
+
+    svc = AIService(api_key="dummy", enable_search_grounding=False)
+    svc._call_gemini = AsyncMock(
+        return_value=json.dumps({
+            "identified_product": "Sony WH-1000XM4",
+            "ricardo_title": "Sony WH-1000XM4 Kopfhörer",
+            "ricardo_description": "Sehr guter Zustand.",
+            "tutti_title": "Sony WH-1000XM4",
+            "tutti_description": "Funktioniert einwandfrei.",
+            "ebay_de_title": "Should Be Ignored",
+            "ebay_de_description": "Should Be Ignored",
+        })
+    )
+
+    draft = Draft(id="draft_sel_1", created_at="2026-01-01", updated_at="2026-01-01", user_notes="Sony")
+    draft.ebay_de.title = "Existing DE Title"
+
+    result = await svc.analyze_draft(draft=draft, image_paths=[], target_platforms=["ricardo", "tutti"])
+
+    # Original draft must not be mutated
+    assert draft.ricardo.title == ""
+    assert draft.identified_product == ""
+
+    # Targeted platforms updated; untargeted platform preserved
+    assert result.ricardo.title == "Sony WH-1000XM4 Kopfhörer"
+    assert result.tutti.title == "Sony WH-1000XM4"
+    assert result.ebay_de.title == "Existing DE Title"
+
+
+def test_get_platforms_endpoint(tmp_path: Path):
+    from fastapi.testclient import TestClient
+
+    from backend.config import Settings
+    from backend.main import create_app
+
+    app = create_app(settings=Settings(data_dir=tmp_path, require_auth=False))
+    client = TestClient(app)
+    res = client.get("/api/platforms")
+    assert res.status_code == 200
+    items = res.json()
+    assert len(items) == 4
+    by_id = {item["id"]: item for item in items}
+    assert by_id["ricardo"]["title_max_len"] == 60
+    assert by_id["ebay_de"]["title_max_len"] == 80
+    assert by_id["kleinanzeigen"]["title_max_len"] == 65

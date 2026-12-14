@@ -6,14 +6,13 @@ import os
 import re
 import sys
 import time
-import urllib.parse
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import httpx
 from google import genai
 from google.genai import types
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 
 from backend.config import get_logger
 from backend.models import (
@@ -23,6 +22,13 @@ from backend.models import (
     EbaySoldStats,
     PriceAnalysis,
     VerificationLinks,
+)
+from backend.platforms import (
+    GERMAN_LEGAL_DISCLAIMER,
+    PLATFORMS,
+    SWISS_LEGAL_DISCLAIMER,
+    build_verification_links_dict,
+    normalize_target_platforms,
 )
 
 logger = get_logger("occaision.ai")
@@ -37,15 +43,9 @@ def safe_price(val: Any, default: float = 0.0) -> float:
     except (ValueError, TypeError):
         return default
 
-SWISS_LEGAL_DISCLAIMER = "Privatverkauf, ohne Gewährleistung/Garantie, keine Rücknahme."
-GERMAN_LEGAL_DISCLAIMER = (
-    "Der Verkauf erfolgt unter Ausschluss jeglicher Sachmängelhaftung. "
-    "Keine Garantie oder Rücknahme, da Privatverkauf."
-)
-
 
 class AIAnalysisResponse(BaseModel):
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="ignore", populate_by_name=True)
 
     identified_product: Optional[str] = None
     missing_photo_hints: List[str] = Field(default_factory=list)
@@ -70,10 +70,14 @@ class AIAnalysisResponse(BaseModel):
     ebay_de_description: Optional[str] = None
     ebay_de_category: Optional[str] = None
     ebay_de_condition: Optional[str] = None
-    ebay_de_start_eur: Optional[float] = None
-    ebay_de_buynow_eur: Optional[float] = None
-    ebay_start_eur: Optional[float] = None
-    ebay_buynow_eur: Optional[float] = None
+    ebay_start_eur: Optional[float] = Field(
+        default=None,
+        validation_alias=AliasChoices("ebay_start_eur", "ebay_de_start_eur"),
+    )
+    ebay_buynow_eur: Optional[float] = Field(
+        default=None,
+        validation_alias=AliasChoices("ebay_buynow_eur", "ebay_de_buynow_eur"),
+    )
 
     # Kleinanzeigen
     kleinanzeigen_title: Optional[str] = None
@@ -90,8 +94,6 @@ class AIAnalysisResponse(BaseModel):
         "ricardo_start_chf",
         "ricardo_buynow_chf",
         "tutti_vhb_chf",
-        "ebay_de_start_eur",
-        "ebay_de_buynow_eur",
         "ebay_start_eur",
         "ebay_buynow_eur",
         "kleinanzeigen_vb_eur",
@@ -226,73 +228,61 @@ def post_process_ai_output(payload: Dict[str, Any]) -> Dict[str, Any]:
     return res
 
 
-SYSTEM_INSTRUCTION = """
-Du bist ein professioneller Verkaufs- und Preisfindungs-Assistent für Schweizer (Ricardo.ch, Tutti.ch) und deutsche Plattformen (eBay.de, Kleinanzeigen.de).
-Deine Aufgabe:
-1. Identifiziere den exakten Artikel (Marke, Modell, Spezifikationen) aus den Fotos und Benutzernotizen.
-2. Führe einen visuellen Qualitätscheck durch: Falls für Käufer essenzielle Fotos fehlen (z.B. Typenschild/Modellnummer, Nahaufnahme sichtbarer Mängel, erwähntes Zubehör), gib diese als 'missing_photo_hints' auf Deutsch aus.
-3. Marktrecherche & Preisfindung:
-   - Nutze die Suchergebnisse für den aktuellen Schweizer Neupreis (Digitec/Galaxus/Toppreise.ch) und deutschen Neupreis (Idealo/Geizhals) sowie die übergebenen eBay-DE Sold Statistiken.
-   - Beachte: In der Schweiz ist Elektronik neu wegen 8.1% MwSt. oft günstiger als in DE. Gib realistische Neupreise 'ch_new_price_chf' und 'de_new_price_eur' an.
-   - CH-Preise:
-     * Empfehle einen attraktiven Ricardo Startpreis 'ricardo_start_chf' (ca. 65-75% des realistischen Gebrauchtmarktwerts).
-     * Empfehle einen realistischen Sofortkaufen-Preis 'ricardo_buynow_chf' (beachte ca. 10-12% Ricardo-Provision; nie über 80% des Schweizer Neupreises bei Gebrauchtware).
-     * Empfehle eine Tutti Verhandlungsbasis 'tutti_vhb_chf' (mit ca. 5-10% Verhandlungsspielraum).
-   - DE-Preise (in EUR):
-     * Empfehle einen Startpreis für eBay.de Auktionen 'ebay_start_eur'.
-     * Empfehle einen Sofort-Kaufen-Preis für eBay.de 'ebay_buynow_eur'.
-     * Empfehle eine Kleinanzeigen Verhandlungsbasis 'kleinanzeigen_vb_eur'.
-4. Erstelle suchbegriffsoptimierte Inserate für alle 4 Plattformen:
-   - Ricardo: Titel STRIKT maximal 60 Zeichen (Marke Modell Kern-Specs Zustand). Strukturierte Beschreibung (Zustand, Lieferumfang, Technische Daten, Versand/Abholung). Schweizer Hochdeutsch (IMMER 'ss', NIEMALS 'ß'!). Pflichtklausel: "Privatverkauf, ohne Gewährleistung/Garantie, keine Rücknahme."
-   - Tutti: Titel STRIKT maximal 60 Zeichen. Beschreibung maximal 4000 Zeichen. Passende Tutti-Kategorie. Freundlicher Kleinanzeigentext inkl. Abholung/Versand und TWINT. Schweizer Hochdeutsch (IMMER 'ss', NIEMALS 'ß'!). Pflichtklausel: "Privatverkauf, ohne Gewährleistung/Garantie, keine Rücknahme."
-   - eBay.de: Titel STRIKT maximal 80 Zeichen (suchbegriffsoptimiert). Passende eBay-Kategorie. Strukturierter Text in Standard-Deutsch (inkl. 'ß'). Pflichtklausel: "Der Verkauf erfolgt unter Ausschluss jeglicher Sachmängelhaftung. Keine Garantie oder Rücknahme, da Privatverkauf."
-   - Kleinanzeigen.de: Titel STRIKT maximal 65 Zeichen. Passende Kleinanzeigen-Kategorie. Freundlicher Text in Standard-Deutsch (inkl. 'ß') mit Hinweis auf Abholung/DHL/Direkt kaufen. Pflichtklausel: "Der Verkauf erfolgt unter Ausschluss jeglicher Sachmängelhaftung. Keine Garantie oder Rücknahme, da Privatverkauf."
+def build_system_instruction(target_platforms: Optional[List[str]] = None) -> str:
+    active = normalize_target_platforms(target_platforms)
+    has_ch = any(PLATFORMS[p].country == "CH" for p in active)
+    has_de = any(PLATFORMS[p].country == "DE" for p in active)
 
-Antworte AUSSCHLIESSLICH mit einem validen JSON-Objekt mit folgender Struktur:
-{
-  "identified_product": "string",
-  "missing_photo_hints": ["string"],
-  "ch_new_price_chf": float,
-  "de_new_price_eur": float,
-  "ricardo_start_chf": float,
-  "ricardo_buynow_chf": float,
-  "tutti_vhb_chf": float,
-  "ebay_start_eur": float,
-  "ebay_buynow_eur": float,
-  "kleinanzeigen_vb_eur": float,
-  "reasoning": "string",
-  "ricardo_title": "string (max 60 Zeichen)",
-  "ricardo_description": "string",
-  "ricardo_condition": "neu" | "wie_neu" | "gebraucht" | "defekt",
-  "tutti_title": "string (max 60 Zeichen)",
-  "tutti_category": "string",
-  "tutti_description": "string (max 4000 Zeichen)",
-  "tutti_condition": "neu" | "wie_neu" | "gebraucht" | "defekt",
-  "ebay_de_title": "string (max 80 Zeichen, Standard-Deutsch)",
-  "ebay_de_category": "string",
-  "ebay_de_description": "string",
-  "ebay_de_condition": "neu" | "wie_neu" | "gebraucht" | "defekt",
-  "kleinanzeigen_title": "string (max 65 Zeichen, Standard-Deutsch)",
-  "kleinanzeigen_category": "string",
-  "kleinanzeigen_description": "string",
-  "kleinanzeigen_condition": "neu" | "wie_neu" | "gebraucht" | "defekt"
-}
-"""
+    price_lines = [
+        "   - Nutze die Suchergebnisse für den aktuellen Schweizer Neupreis (Digitec/Galaxus/Toppreise.ch) und deutschen Neupreis (Idealo/Geizhals) sowie die übergebenen eBay-DE Sold Statistiken.",
+        "   - Beachte: In der Schweiz ist Elektronik neu wegen 8.1% MwSt. oft günstiger als in DE. Gib realistische Neupreise 'ch_new_price_chf' und 'de_new_price_eur' an.",
+    ]
+    if has_ch:
+        price_lines.extend([
+            "   - CH-Preise:",
+            "     * Empfehle einen attraktiven Ricardo Startpreis 'ricardo_start_chf' (ca. 65-75% des realistischen Gebrauchtmarktwerts).",
+            "     * Empfehle einen realistischen Sofortkaufen-Preis 'ricardo_buynow_chf' (beachte ca. 10-12% Ricardo-Provision; nie über 80% des Schweizer Neupreises bei Gebrauchtware).",
+            "     * Empfehle eine Tutti Verhandlungsbasis 'tutti_vhb_chf' (mit ca. 5-10% Verhandlungsspielraum).",
+        ])
+    if has_de:
+        price_lines.extend([
+            "   - DE-Preise (in EUR):",
+            "     * Empfehle einen Startpreis für eBay.de Auktionen 'ebay_start_eur'.",
+            "     * Empfehle einen Sofort-Kaufen-Preis für eBay.de 'ebay_buynow_eur'.",
+            "     * Empfehle eine Kleinanzeigen Verhandlungsbasis 'kleinanzeigen_vb_eur'.",
+        ])
+
+    platform_rule_lines = [f"   {PLATFORMS[p].prompt_rules}" for p in active]
+    schema_entries = [
+        ("identified_product", '"string"'),
+        ("missing_photo_hints", '["string"]'),
+        ("ch_new_price_chf", "float"),
+        ("de_new_price_eur", "float"),
+        ("reasoning", '"string"'),
+    ]
+    for p in active:
+        schema_entries.extend(PLATFORMS[p].json_schema_fields)
+    schema_body = ",\n".join(f'  "{k}": {v}' for k, v in schema_entries)
+
+    return (
+        "Du bist ein professioneller Verkaufs- und Preisfindungs-Assistent für Schweizer (Ricardo.ch, Tutti.ch) und deutsche Plattformen (eBay.de, Kleinanzeigen.de).\n"
+        "Deine Aufgabe:\n"
+        "1. Identifiziere den exakten Artikel (Marke, Modell, Spezifikationen) aus den Fotos und Benutzernotizen.\n"
+        "2. Führe einen visuellen Qualitätscheck durch: Falls für Käufer essenzielle Fotos fehlen (z.B. Typenschild/Modellnummer, Nahaufnahme sichtbarer Mängel, erwähntes Zubehör), gib diese als 'missing_photo_hints' auf Deutsch aus.\n"
+        "3. Marktrecherche & Preisfindung:\n"
+        + "\n".join(price_lines) + "\n"
+        + f"4. Erstelle suchbegriffsoptimierte Inserate für folgende Zielplattformen ({', '.join(active)}):\n"
+        + "\n".join(platform_rule_lines) + "\n\n"
+        + "Antworte AUSSCHLIESSLICH mit einem validen JSON-Objekt mit folgender Struktur:\n"
+        + "{\n" + schema_body + "\n}\n"
+    )
+
+
+SYSTEM_INSTRUCTION = build_system_instruction()
 
 
 def build_verification_links(query: str) -> VerificationLinks:
-    trimmed = (query or "").strip()
-    q = urllib.parse.quote_plus(trimmed)
-    q_raw = urllib.parse.quote(trimmed)
-    return VerificationLinks(
-        ebay_sold_url=f"https://www.ebay.de/sch/i.html?_nkw={q}&LH_Sold=1&LH_Complete=1&LH_ItemCondition=3000",
-        kleinanzeigen_search_url=f"https://www.kleinanzeigen.de/anbieter:privat/s-{q}/k0+global.zustand:alright%2Clike_new%2Cok",
-        idealo_url=f"https://www.idealo.de/preisvergleich/MainSearchProductCategory.html?q={q}",
-        ricardo_search_url=f"https://www.ricardo.ch/de/s/{q_raw}/?item_condition=used&seller_type=individual",
-        toppreise_url=f"https://www.toppreise.ch/produktsuche?q={q}",
-        digitec_url=f"https://www.galaxus.ch/de/search?q={q}",
-        tutti_search_url="https://www.tutti.ch/de",
-    )
+    return VerificationLinks(**build_verification_links_dict(query))
 
 
 FALLBACK_MODELS: List[Dict[str, str]] = [
@@ -337,9 +327,20 @@ class AIService:
         self.openrouter_api_key = openrouter_api_key
         self.openrouter_model = openrouter_model or "meta/muse-ember-1.1:free"
         self._client: Optional[genai.Client] = None
+        self._http_client: Optional[httpx.AsyncClient] = None
         self._models_cache: Optional[List[Dict[str, str]]] = None
         self._models_cache_time: float = 0.0
         self._models_cache_ttl: float = 3600.0
+
+    def _get_http_client(self) -> httpx.AsyncClient:
+        if self._http_client is None or self._http_client.is_closed:
+            self._http_client = httpx.AsyncClient(timeout=85.0)
+        return self._http_client
+
+    async def aclose(self) -> None:
+        if self._http_client is not None and not self._http_client.is_closed:
+            await self._http_client.aclose()
+            self._http_client = None
 
     def set_openrouter_api_key(self, api_key: str, model_name: Optional[str] = None):
         """Update OpenRouter API key and optionally model name."""
@@ -454,31 +455,45 @@ class AIService:
         # Fallback list of current production models
         return list(FALLBACK_MODELS)
 
-    def get_generate_config(self, force_disable_grounding: bool = False) -> types.GenerateContentConfig:
+    def get_generate_config(
+        self,
+        force_disable_grounding: bool = False,
+        target_platforms: Optional[List[str]] = None,
+    ) -> types.GenerateContentConfig:
+        sys_inst = build_system_instruction(target_platforms)
         if self.enable_search_grounding and not force_disable_grounding:
             # Note: Do NOT set response_mime_type="application/json" when using google_search tool
             return types.GenerateContentConfig(
-                system_instruction=SYSTEM_INSTRUCTION,
+                system_instruction=sys_inst,
                 temperature=0.2,
                 tools=[types.Tool(google_search=types.GoogleSearch())],
             )
         else:
             return types.GenerateContentConfig(
-                system_instruction=SYSTEM_INSTRUCTION,
+                system_instruction=sys_inst,
                 temperature=0.2,
                 response_mime_type="application/json",
+                response_schema=AIAnalysisResponse,
             )
 
     async def _call_gemini(self, contents: list, config: types.GenerateContentConfig) -> str:
-        # Wrap async execution
-        response = await self.client.aio.models.generate_content(
-            model=self.model_name,
-            contents=contents,
-            config=config,
+        # Wrap async execution with explicit timeout
+        response = await asyncio.wait_for(
+            self.client.aio.models.generate_content(
+                model=self.model_name,
+                contents=contents,
+                config=config,
+            ),
+            timeout=85.0,
         )
         return response.text or ""
 
-    async def _call_openrouter(self, prompt_text: str, image_bytes_list: List[bytes]) -> str:
+    async def _call_openrouter(
+        self,
+        prompt_text: str,
+        image_bytes_list: List[bytes],
+        system_instruction: Optional[str] = None,
+    ) -> str:
         key = (self.openrouter_api_key or "").strip()
         if not key or key == "your_openrouter_api_key_here":
             raise ValueError("OPENROUTER_API_KEY missing or invalid")
@@ -493,11 +508,12 @@ class AIService:
                 }
             )
 
+        sys_text = (system_instruction or SYSTEM_INSTRUCTION).strip()
         payload = {
             "model": self.openrouter_model,
             "temperature": 0.2,
             "messages": [
-                {"role": "system", "content": SYSTEM_INSTRUCTION.strip()},
+                {"role": "system", "content": sys_text},
                 {"role": "user", "content": user_content},
             ],
         }
@@ -508,8 +524,8 @@ class AIService:
             "X-Title": "OccAIsion",
         }
 
-        async with httpx.AsyncClient(timeout=85.0) as client:
-            resp = await client.post(OPENROUTER_API_URL, headers=headers, json=payload)
+        client = self._get_http_client()
+        resp = await client.post(OPENROUTER_API_URL, headers=headers, json=payload)
 
         if resp.status_code >= 400:
             err_msg = resp.text[:500]
@@ -541,17 +557,21 @@ class AIService:
         image_paths: List[Path],
         ebay_stats: Optional[EbaySoldStats] = None,
         enabled_sources: Optional[List[str]] = None,
+        target_platforms: Optional[List[str]] = None,
     ) -> Draft:
+        result_draft = draft.model_copy(deep=True)
+        active_platforms = set(normalize_target_platforms(target_platforms))
+        sys_instruction = build_system_instruction(list(active_platforms))
         user_prompt_parts = []
-        if draft.identified_product:
+        if result_draft.identified_product:
             user_prompt_parts.append(
-                f"Produktname / Modell (vom Benutzer angegeben): {draft.identified_product}\n"
+                f"Produktname / Modell (vom Benutzer angegeben): {result_draft.identified_product}\n"
             )
         user_prompt_parts.append(
-            f"Benutzernotizen / Kurzbeschreibung zum Artikel: {draft.user_notes or 'Keine Notizen'}\n"
+            f"Benutzernotizen / Kurzbeschreibung zum Artikel: {result_draft.user_notes or 'Keine Notizen'}\n"
         )
 
-        existing_pa = draft.price_analysis
+        existing_pa = result_draft.price_analysis
         market_sources = (
             dict(existing_pa.market_sources)
             if existing_pa and existing_pa.market_sources
@@ -648,11 +668,15 @@ class AIService:
         is_openrouter = self.provider == "openrouter"
         active_model = self.openrouter_model if is_openrouter else self.model_name
         effective_grounding = (not is_openrouter) and self.enable_search_grounding and not has_extension_prices
-        config = self.get_generate_config(force_disable_grounding=has_extension_prices)
+        config = self.get_generate_config(
+            force_disable_grounding=has_extension_prices,
+            target_platforms=list(active_platforms),
+        )
 
         logger.info(
             f"[AIService] Sende Anfrage an {'OpenRouter' if is_openrouter else 'Gemini'} "
             f"(Modell: {active_model}, Bilder: {len(valid_images)}, "
+            f"Plattformen: {sorted(active_platforms)}, "
             f"Search Grounding: {effective_grounding}, Extension-Preise: {has_extension_prices})..."
         )
 
@@ -661,13 +685,17 @@ class AIService:
         logger.debug(f"Provider: {self.provider} | Modell: {active_model}")
         logger.debug(f"Search Grounding aktiv: {effective_grounding} (Extension-Preise: {has_extension_prices})")
         logger.debug(f"Bilder ({len(valid_images)}): {', '.join(valid_images) if valid_images else 'keine'}")
-        logger.debug(f"\n[SYSTEM INSTRUCTION]:\n{SYSTEM_INSTRUCTION.strip()}")
+        logger.debug(f"\n[SYSTEM INSTRUCTION]:\n{sys_instruction.strip()}")
         logger.debug(f"\n[USER PROMPT]:\n{user_prompt_text.strip()}")
         logger.debug("--- [GEMINI AI PROMPT DEBUG END] ---")
         logger.debug("=" * 70)
 
         if is_openrouter:
-            raw_text = await self._call_openrouter(prompt_text=user_prompt_text, image_bytes_list=image_bytes_list)
+            raw_text = await self._call_openrouter(
+                prompt_text=user_prompt_text,
+                image_bytes_list=image_bytes_list,
+                system_instruction=sys_instruction,
+            )
         else:
             raw_text = await self._call_gemini(contents=contents, config=config)
 
@@ -681,15 +709,15 @@ class AIService:
         validated = AIAnalysisResponse.model_validate(raw_payload)
         payload = post_process_ai_output(validated.model_dump())
 
-        # Update draft
+        # Update result_draft (non-mutating wrt caller's draft)
         product_name = (
             payload.get("identified_product")
-            or draft.identified_product
-            or draft.user_notes
+            or result_draft.identified_product
+            or result_draft.user_notes
             or "Artikel"
         )
-        draft.identified_product = product_name
-        draft.missing_photo_hints = payload.get("missing_photo_hints", [])
+        result_draft.identified_product = product_name
+        result_draft.missing_photo_hints = payload.get("missing_photo_hints", [])
 
         # Build verification links
         v_links = build_verification_links(product_name)
@@ -705,18 +733,18 @@ class AIService:
         if de_new_fallback is None and "idealo" in market_sources and market_sources["idealo"].median_price:
             de_new_fallback = market_sources["idealo"].median_price
 
-        draft.price_analysis = PriceAnalysis(
+        result_draft.price_analysis = PriceAnalysis(
             ebay_stats=ebay_stats or (existing_pa.ebay_stats if existing_pa and (enabled_sources is None or "ebay_de_sold" in enabled_sources) else None),
             market_sources=market_sources,
             prices_fetched_via_extension=has_extension_prices,
             ch_new_price_chf=payload.get("ch_new_price_chf") or ch_new_fallback,
             de_new_price_eur=payload.get("de_new_price_eur") or de_new_fallback,
-            ricardo_start_chf=safe_price(payload.get("ricardo_start_chf"), 1.0),
-            ricardo_buynow_chf=safe_price(payload.get("ricardo_buynow_chf"), 10.0),
-            tutti_vhb_chf=safe_price(payload.get("tutti_vhb_chf"), 10.0),
-            ebay_start_eur=safe_price(payload.get("ebay_start_eur"), 1.0),
-            ebay_buynow_eur=safe_price(payload.get("ebay_buynow_eur"), 10.0),
-            kleinanzeigen_vb_eur=safe_price(payload.get("kleinanzeigen_vb_eur"), 10.0),
+            ricardo_start_chf=safe_price(payload.get("ricardo_start_chf"), existing_pa.ricardo_start_chf if existing_pa else 1.0),
+            ricardo_buynow_chf=safe_price(payload.get("ricardo_buynow_chf"), existing_pa.ricardo_buynow_chf if existing_pa else 10.0),
+            tutti_vhb_chf=safe_price(payload.get("tutti_vhb_chf"), existing_pa.tutti_vhb_chf if existing_pa else 10.0),
+            ebay_start_eur=safe_price(payload.get("ebay_start_eur"), existing_pa.ebay_start_eur if existing_pa else 1.0),
+            ebay_buynow_eur=safe_price(payload.get("ebay_buynow_eur"), existing_pa.ebay_buynow_eur if existing_pa else 10.0),
+            kleinanzeigen_vb_eur=safe_price(payload.get("kleinanzeigen_vb_eur"), existing_pa.kleinanzeigen_vb_eur if existing_pa else 10.0),
             reasoning=payload.get("reasoning", ""),
             verification_links=v_links,
         )
@@ -728,55 +756,55 @@ class AIService:
             except (ValueError, TypeError):
                 return ConditionType.GEBRAUCHT
 
-        if payload.get("ricardo_title"):
-            draft.ricardo.title = payload["ricardo_title"]
-        if payload.get("ricardo_description"):
-            draft.ricardo.description = payload["ricardo_description"]
-        if payload.get("ricardo_condition"):
-            draft.ricardo.condition = map_cond(payload.get("ricardo_condition"))
-        if payload.get("ricardo_start_chf") is not None:
-            draft.ricardo.start_price_chf = safe_price(payload.get("ricardo_start_chf"), draft.ricardo.start_price_chf)
-        if payload.get("ricardo_buynow_chf") is not None:
-            draft.ricardo.buynow_price_chf = safe_price(payload.get("ricardo_buynow_chf"), draft.ricardo.buynow_price_chf)
+        if "ricardo" in active_platforms:
+            if payload.get("ricardo_title"):
+                result_draft.ricardo.title = payload["ricardo_title"]
+            if payload.get("ricardo_description"):
+                result_draft.ricardo.description = payload["ricardo_description"]
+            if payload.get("ricardo_condition"):
+                result_draft.ricardo.condition = map_cond(payload.get("ricardo_condition"))
+            if payload.get("ricardo_start_chf") is not None:
+                result_draft.ricardo.start_price_chf = safe_price(payload.get("ricardo_start_chf"), result_draft.ricardo.start_price_chf)
+            if payload.get("ricardo_buynow_chf") is not None:
+                result_draft.ricardo.buynow_price_chf = safe_price(payload.get("ricardo_buynow_chf"), result_draft.ricardo.buynow_price_chf)
 
-        if payload.get("tutti_title"):
-            draft.tutti.title = payload["tutti_title"]
-        if payload.get("tutti_category"):
-            draft.tutti.category_suggestion = payload["tutti_category"]
-        if payload.get("tutti_description"):
-            draft.tutti.description = payload["tutti_description"]
-        if payload.get("tutti_condition"):
-            draft.tutti.condition = map_cond(payload.get("tutti_condition"))
-        if payload.get("tutti_vhb_chf") is not None:
-            draft.tutti.price_vhb_chf = safe_price(payload.get("tutti_vhb_chf"), draft.tutti.price_vhb_chf)
+        if "tutti" in active_platforms:
+            if payload.get("tutti_title"):
+                result_draft.tutti.title = payload["tutti_title"]
+            if payload.get("tutti_category"):
+                result_draft.tutti.category_suggestion = payload["tutti_category"]
+            if payload.get("tutti_description"):
+                result_draft.tutti.description = payload["tutti_description"]
+            if payload.get("tutti_condition"):
+                result_draft.tutti.condition = map_cond(payload.get("tutti_condition"))
+            if payload.get("tutti_vhb_chf") is not None:
+                result_draft.tutti.price_vhb_chf = safe_price(payload.get("tutti_vhb_chf"), result_draft.tutti.price_vhb_chf)
 
-        if payload.get("ebay_de_title"):
-            draft.ebay_de.title = payload["ebay_de_title"]
-        if payload.get("ebay_de_category"):
-            draft.ebay_de.category_suggestion = payload["ebay_de_category"]
-        if payload.get("ebay_de_description"):
-            draft.ebay_de.description = payload["ebay_de_description"]
-        if payload.get("ebay_de_condition"):
-            draft.ebay_de.condition = map_cond(payload.get("ebay_de_condition"))
-        if payload.get("ebay_start_eur") is not None:
-            draft.ebay_de.start_price_eur = safe_price(payload.get("ebay_start_eur"), draft.ebay_de.start_price_eur)
-        elif payload.get("ebay_de_start_eur") is not None:
-            draft.ebay_de.start_price_eur = safe_price(payload.get("ebay_de_start_eur"), draft.ebay_de.start_price_eur)
-        if payload.get("ebay_buynow_eur") is not None:
-            draft.ebay_de.buynow_price_eur = safe_price(payload.get("ebay_buynow_eur"), draft.ebay_de.buynow_price_eur)
-        elif payload.get("ebay_de_buynow_eur") is not None:
-            draft.ebay_de.buynow_price_eur = safe_price(payload.get("ebay_de_buynow_eur"), draft.ebay_de.buynow_price_eur)
+        if "ebay_de" in active_platforms:
+            if payload.get("ebay_de_title"):
+                result_draft.ebay_de.title = payload["ebay_de_title"]
+            if payload.get("ebay_de_category"):
+                result_draft.ebay_de.category_suggestion = payload["ebay_de_category"]
+            if payload.get("ebay_de_description"):
+                result_draft.ebay_de.description = payload["ebay_de_description"]
+            if payload.get("ebay_de_condition"):
+                result_draft.ebay_de.condition = map_cond(payload.get("ebay_de_condition"))
+            if payload.get("ebay_start_eur") is not None:
+                result_draft.ebay_de.start_price_eur = safe_price(payload.get("ebay_start_eur"), result_draft.ebay_de.start_price_eur)
+            if payload.get("ebay_buynow_eur") is not None:
+                result_draft.ebay_de.buynow_price_eur = safe_price(payload.get("ebay_buynow_eur"), result_draft.ebay_de.buynow_price_eur)
 
-        if payload.get("kleinanzeigen_title"):
-            draft.kleinanzeigen.title = payload["kleinanzeigen_title"]
-        if payload.get("kleinanzeigen_category"):
-            draft.kleinanzeigen.category_suggestion = payload["kleinanzeigen_category"]
-        if payload.get("kleinanzeigen_description"):
-            draft.kleinanzeigen.description = payload["kleinanzeigen_description"]
-        if payload.get("kleinanzeigen_condition"):
-            draft.kleinanzeigen.condition = map_cond(payload.get("kleinanzeigen_condition"))
-        if payload.get("kleinanzeigen_vb_eur") is not None:
-            draft.kleinanzeigen.price_eur = safe_price(payload.get("kleinanzeigen_vb_eur"), draft.kleinanzeigen.price_eur)
+        if "kleinanzeigen" in active_platforms:
+            if payload.get("kleinanzeigen_title"):
+                result_draft.kleinanzeigen.title = payload["kleinanzeigen_title"]
+            if payload.get("kleinanzeigen_category"):
+                result_draft.kleinanzeigen.category_suggestion = payload["kleinanzeigen_category"]
+            if payload.get("kleinanzeigen_description"):
+                result_draft.kleinanzeigen.description = payload["kleinanzeigen_description"]
+            if payload.get("kleinanzeigen_condition"):
+                result_draft.kleinanzeigen.condition = map_cond(payload.get("kleinanzeigen_condition"))
+            if payload.get("kleinanzeigen_vb_eur") is not None:
+                result_draft.kleinanzeigen.price_eur = safe_price(payload.get("kleinanzeigen_vb_eur"), result_draft.kleinanzeigen.price_eur)
 
-        draft.status = DraftStatus.READY if is_draft_ready(draft) else DraftStatus.DRAFT
-        return draft
+        result_draft.status = DraftStatus.READY if is_draft_ready(result_draft) else DraftStatus.DRAFT
+        return result_draft

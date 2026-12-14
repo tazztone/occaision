@@ -24,6 +24,7 @@ from backend.config import Settings, get_logger
 from backend.config import settings as default_settings
 from backend.models import (
     DEFAULT_PRICE_SOURCES,
+    AnalyzeDraftRequest,
     Draft,
     DraftStatus,
     ImageVariantMode,
@@ -31,6 +32,7 @@ from backend.models import (
     UpdateDraftRequest,
 )
 from backend.path_utils import PathTraversalError
+from backend.platforms import serialize_platform_specs
 from backend.services.ai_service import AIService, is_draft_ready
 from backend.services.image_service import ImageService
 from backend.storage import (
@@ -520,6 +522,10 @@ def create_app(
     async def get_models():
         return await asyncio.to_thread(ai_svc.get_available_models)
 
+    @app.get("/api/platforms")
+    def get_platforms():
+        return serialize_platform_specs()
+
     @app.post("/api/config")
     def update_system_config(body: UpdateSystemConfigRequest):
         persisted_updates = {}
@@ -809,7 +815,8 @@ def create_app(
 
     # 5. Analysis
     @app.post("/api/drafts/{draft_id}/analyze", response_model=Draft)
-    async def analyze_draft(draft_id: str):
+    async def analyze_draft(draft_id: str, body: Optional[AnalyzeDraftRequest] = None):
+        target_platforms = body.target_platforms if body else None
         with active_analyses_lock:
             if draft_id in active_analyses:
                 raise HTTPException(
@@ -843,12 +850,15 @@ def create_app(
             try:
                 sem = get_analysis_semaphore()
                 async with sem:
-                    ai_coro = ai_svc.analyze_draft(
-                        draft=draft,
-                        image_paths=ai_image_paths,
-                        ebay_stats=ebay_stats,
-                        enabled_sources=enabled_sources,
-                    )
+                    analyze_kwargs = {
+                        "draft": draft,
+                        "image_paths": ai_image_paths,
+                        "ebay_stats": ebay_stats,
+                        "enabled_sources": enabled_sources,
+                    }
+                    if target_platforms is not None:
+                        analyze_kwargs["target_platforms"] = target_platforms
+                    ai_coro = ai_svc.analyze_draft(**analyze_kwargs)
                     if inspect.isawaitable(ai_coro):
                         analyzed_draft = await asyncio.wait_for(ai_coro, timeout=90.0)
                     else:

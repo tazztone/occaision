@@ -4,6 +4,8 @@ from typing import Any, Dict, List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from backend.platforms import PLATFORMS, SWISS_LEGAL_DISCLAIMER
+
 ID_PATTERN = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 
 
@@ -199,8 +201,9 @@ class RicardoListing(BaseModel):
     @field_validator("title", mode="before")
     @classmethod
     def truncate_title(cls, v: str) -> str:
-        if isinstance(v, str) and len(v) > 60:
-            return v[:60].rstrip()
+        max_len = PLATFORMS["ricardo"].title_max_len
+        if isinstance(v, str) and len(v) > max_len:
+            return v[:max_len].rstrip()
         return v
 
 
@@ -215,23 +218,25 @@ class TuttiListing(BaseModel):
     @field_validator("title", mode="before")
     @classmethod
     def truncate_title(cls, v: str) -> str:
-        if isinstance(v, str) and len(v) > 60:
-            return v[:60].rstrip()
+        max_len = PLATFORMS["tutti"].title_max_len
+        if isinstance(v, str) and len(v) > max_len:
+            return v[:max_len].rstrip()
         return v
 
     @field_validator("description", mode="before")
     @classmethod
     def truncate_description(cls, v: str) -> str:
-        if isinstance(v, str) and len(v) > 4000:
-            disclaimer = "Privatverkauf, ohne Gewährleistung/Garantie, keine Rücknahme."
+        max_len = PLATFORMS["tutti"].desc_max_len or 4000
+        if isinstance(v, str) and len(v) > max_len:
+            disclaimer = SWISS_LEGAL_DISCLAIMER
             if disclaimer in v:
                 idx = v.rfind(disclaimer)
                 body = v[:idx].rstrip()
                 tail = v[idx:]
-                avail = 4000 - len(tail) - 2  # account for \n\n
+                avail = max_len - len(tail) - 2  # account for \n\n
                 if avail > 0:
                     return f"{body[:avail].rstrip()}\n\n{tail}".strip()
-            return v[:4000].rstrip()
+            return v[:max_len].rstrip()
         return v
 
 
@@ -249,8 +254,9 @@ class EbayDEListing(BaseModel):
     @field_validator("title", mode="before")
     @classmethod
     def truncate_title(cls, v: str) -> str:
-        if isinstance(v, str) and len(v) > 80:
-            return v[:80].rstrip()
+        max_len = PLATFORMS["ebay_de"].title_max_len
+        if isinstance(v, str) and len(v) > max_len:
+            return v[:max_len].rstrip()
         return v
 
 
@@ -267,8 +273,9 @@ class KleinanzeigenListing(BaseModel):
     @field_validator("title", mode="before")
     @classmethod
     def truncate_title(cls, v: str) -> str:
-        if isinstance(v, str) and len(v) > 65:
-            return v[:65].rstrip()
+        max_len = PLATFORMS["kleinanzeigen"].title_max_len
+        if isinstance(v, str) and len(v) > max_len:
+            return v[:max_len].rstrip()
         return v
 
 
@@ -315,3 +322,7 @@ class UpdateDraftRequest(BaseModel):
         if v is not None:
             return validate_identifier(v, "draft_id")
         return v
+
+
+class AnalyzeDraftRequest(BaseModel):
+    target_platforms: Optional[List[str]] = None
