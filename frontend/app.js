@@ -990,8 +990,14 @@ function setupEventListeners() {
     }
     if (!currentDraft) return;
     syncDraftFromForm();
-    // Save draft first
-    await api.updateDraft(currentDraft);
+    // Save draft first and sync updated revision to prevent 409 on subsequent saves if analyze fails
+    const saveRes = await api.updateDraft(currentDraft);
+    if (!saveRes.ok) {
+      const saveErr = await saveRes.json().catch(() => ({}));
+      showToast(`Entwurf konnte vor der Analyse nicht gespeichert werden: ${saveErr.detail || saveRes.status}`, "error");
+      return;
+    }
+    currentDraft = await saveRes.json();
 
     btnAnalyze.disabled = true;
     analyzeSpinner.classList.remove("hidden");
@@ -1185,9 +1191,10 @@ async function scrapePricesViaExtension() {
   const rate = (systemConfig && systemConfig.eur_to_chf_rate) || 0.94;
   const reqId = `scrape_${Date.now()}`;
 
+  const enabledSources = getEnabledPriceSources();
   if (btnScrapeExtension) btnScrapeExtension.disabled = true;
   if (analyzeSpinner) {
-    analyzeSpinner.textContent = `🔍 Frage 6 Preisquellen über Firefox-Extension ab für '${query}'...`;
+    analyzeSpinner.textContent = `🔍 Frage ${enabledSources.length} Preisquellen über Firefox-Extension ab für '${query}'...`;
     analyzeSpinner.classList.remove("hidden");
   }
 
@@ -1237,8 +1244,10 @@ async function scrapePricesViaExtension() {
         }
       }
 
-      const enabledSources = getEnabledPriceSources();
       const keepTabsOpen = Boolean(settings && settings.keep_tabs_open_after_search);
+      const targetOrigin = (window.location && window.location.origin && window.location.origin !== "null")
+        ? window.location.origin
+        : "*";
       window.addEventListener("message", onMsg);
       window.postMessage(
         JSON.stringify({
@@ -1249,7 +1258,7 @@ async function scrapePricesViaExtension() {
           enabledSources: enabledSources,
           keepTabsOpen: keepTabsOpen,
         }),
-        "*"
+        targetOrigin
       );
     });
 

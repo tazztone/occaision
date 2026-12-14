@@ -528,10 +528,12 @@ async function handleEbayConditionDialog(condition, rootDoc) {
   if (!doc) return false;
 
   const condVal = (condition || "gebraucht").toLowerCase();
+  const isLikeNew = /wie[_ ]?neu|neuwertig|sonstige/i.test(condVal);
+  const isNew = !isLikeNew && /\bneu\b/i.test(condVal);
   let targetCode = "3000"; // default: Gebraucht (3000)
-  if (condVal.includes("neu") && !condVal.includes("neuwertig") && !condVal.includes("sonstige")) {
+  if (isNew) {
     targetCode = "1000";
-  } else if (condVal.includes("neuwertig") || condVal.includes("wie neu") || condVal.includes("sonstige")) {
+  } else if (isLikeNew) {
     targetCode = "1500";
   } else if (condVal.includes("defekt") || condVal.includes("ersatzteil")) {
     targetCode = "7000";
@@ -1246,6 +1248,16 @@ function createSmartPanel() {
   panelElement.id = "ai-listing-smart-panel";
   panelElement.className = "ai-smart-panel";
 
+  const isClassifieds = platform === "tutti" || platform === "kleinanzeigen";
+  const startPriceFallbackRow = isClassifieds
+    ? ""
+    : `
+        <div class="ai-fallback-row">
+          <span>Startpreis:</span>
+          <button id="ai-copy-start-btn" class="ai-btn-copy">Kopieren</button>
+        </div>`;
+  const priceFallbackLabel = isClassifieds ? "Preis (VHB/VB):" : "Sofortkauf/VHB:";
+
   panelElement.innerHTML = `
     <div class="ai-panel-header">
       <span class="ai-panel-title">🤖 OccAIsion</span>
@@ -1277,13 +1289,9 @@ function createSmartPanel() {
         <div class="ai-fallback-row">
           <span>Beschreibung:</span>
           <button id="ai-copy-desc-btn" class="ai-btn-copy">Kopieren</button>
-        </div>
+        </div>${startPriceFallbackRow}
         <div class="ai-fallback-row">
-          <span>Startpreis:</span>
-          <button id="ai-copy-start-btn" class="ai-btn-copy">Kopieren</button>
-        </div>
-        <div class="ai-fallback-row">
-          <span>Sofortkauf/VHB:</span>
+          <span>${priceFallbackLabel}</span>
           <button id="ai-copy-buynow-btn" class="ai-btn-copy">Kopieren</button>
         </div>
       </div>
@@ -1604,6 +1612,16 @@ async function executeStep1(draft) {
   }
 }
 
+// Extract Swiss 4-digit PLZ only from explicit location/PLZ context (avoids matching years like 2024)
+function extractSwissPostalCode(text) {
+  if (!text || typeof text !== "string") return null;
+  const explicitMatch = text.match(/(?:plz|postleitzahl|abholung(?:\s+in)?|standort|ort)\s*[:\-]?\s*([1-9]\d{3})\b/i);
+  if (explicitMatch) return explicitMatch[1];
+  const localityMatch = text.match(/(?:^|[\s,;(\-])([1-9]\d{3})\s+[A-ZÄÖÜ][a-zäöüéèà]{2,}/);
+  if (localityMatch) return localityMatch[1];
+  return null;
+}
+
 async function executeStep2(draft) {
   const platform = detectPlatform();
   if (platform === "ebay_de") {
@@ -1626,11 +1644,11 @@ async function executeStep2(draft) {
     }
   }
 
-  // 2. Title: Fill if title input exists and is empty (crucial for Tutti where title is revealed after category selection)
+  // 2. Title: Fill on Tutti unconditionally (revealed after category selection) or when empty on other platforms
   const titleInput = document.querySelector(
     'input[name="title"], input[name="subject"], #postad-title, #pstad-title, input[name="pstad-title"], input[name*="title" i], input[id*="title" i], input[aria-label*="Titel" i], input[placeholder*="titel" i], input[data-testid*="title" i]'
   );
-  if (titleInput && data.title && (!titleInput.value || titleInput.value.trim() === "")) {
+  if (titleInput && data.title && (platform === "tutti" || !titleInput.value || titleInput.value.trim() === "")) {
     setNativeValue(titleInput, data.title);
   }
 
@@ -1650,11 +1668,13 @@ async function executeStep2(draft) {
     }
     if (condCombobox) {
       const condVal = (data.condition || "gebraucht").toLowerCase();
+      const isLikeNew = /wie[_ ]?neu|neuwertig|sonstige/i.test(condVal);
+      const isNew = !isLikeNew && /\bneu\b/i.test(condVal);
       await fillMuiSelect(condCombobox, opt => {
         const txt = (opt.textContent || "").toLowerCase().trim();
-        if (condVal.includes("neu") && !condVal.includes("neuwertig")) {
-          return txt === "neu" || /neu\b/i.test(txt);
-        } else if (condVal.includes("neuwertig")) {
+        if (isNew) {
+          return txt === "neu" || /^neu\b/i.test(txt);
+        } else if (isLikeNew) {
           return /neuwertig|wie neu/i.test(txt);
         } else if (condVal.includes("defekt")) {
           return /defekt/i.test(txt);
@@ -1725,7 +1745,8 @@ async function executeStep2(draft) {
       '#pstad-price, input[name="price"], input[name*="price" i], input[id*="price" i], input[data-testid*="price" i]'
     );
     if (priceInput && data.buyNowPrice !== null && data.buyNowPrice !== undefined) {
-      setNativeValue(priceInput, data.buyNowPrice);
+      const priceVal = platform === "tutti" ? Math.round(Number(data.buyNowPrice)) : data.buyNowPrice;
+      setNativeValue(priceInput, isNaN(priceVal) ? data.buyNowPrice : priceVal);
     }
     if (platform === "kleinanzeigen") {
       const priceTypeEl = document.querySelector('select[name="priceType"], input[name="priceType"], select[id*="price-type" i]');
@@ -1739,9 +1760,9 @@ async function executeStep2(draft) {
   if (platform === "tutti") {
     const postalCodeInput = document.querySelector('input[name="postalCode"], input[id*="postalCode" i]');
     if (postalCodeInput && (!postalCodeInput.value || postalCodeInput.value.trim() === "")) {
-      const m = (draft.user_notes || "").match(/\b([1-9]\d{3})\b/);
-      if (m) {
-        setNativeValue(postalCodeInput, m[1]);
+      const plz = extractSwissPostalCode(draft.user_notes || "");
+      if (plz) {
+        setNativeValue(postalCodeInput, plz);
       }
     }
   }
@@ -1911,6 +1932,22 @@ function setupDashboardBridge() {
                 );
               } catch (_) {}
             }
+          }
+          if (response && response.sources && response.sources.ricardo && response.sources.ricardo.items) {
+            const ricItems = response.sources.ricardo.items;
+            console.group(`[OccAIsion] [Content-Bridge] Ricardo Angebote (${ricItems.length} Treffer):`);
+            ricItems.forEach((it, idx) => {
+              console.log(`  [#${idx + 1}] ${it.price} CHF | [${it.bidType || "Angebot"}] | "${it.title}"`);
+            });
+            console.groupEnd();
+          }
+          if (response && response.sources && response.sources.tutti && response.sources.tutti.items) {
+            const tuttiItems = response.sources.tutti.items;
+            console.group(`[OccAIsion] [Content-Bridge] Tutti Inserate (${tuttiItems.length} Treffer):`);
+            tuttiItems.forEach((it, idx) => {
+              console.log(`  [#${idx + 1}] ${it.price} CHF | "${it.title}"`);
+            });
+            console.groupEnd();
           }
           const payload = Object.assign(
             {
@@ -2242,6 +2279,11 @@ if (typeof module !== "undefined" && module.exports) {
     getPlatformData,
     fillRicardoPrices,
     fillRicardoShipping,
+    fillMuiSelect,
+    autoSelectTuttiCategory,
+    extractSwissPostalCode,
+    executeStep1,
+    executeStep2,
     handleEbayPrelistStep1,
     handleEbayConditionDialog,
     selectEbayProductMatch,

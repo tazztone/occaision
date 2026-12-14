@@ -200,7 +200,7 @@ def post_process_ai_output(payload: Dict[str, Any]) -> Dict[str, Any]:
             idx = tutti_desc.rfind(disclaimer)
             body = tutti_desc[:idx].rstrip()
             tail = tutti_desc[idx:]
-            avail = 4000 - len(tail)
+            avail = 4000 - len(tail) - 2  # account for \n\n
             if avail > 0:
                 tutti_desc = f"{body[:avail].rstrip()}\n\n{tail}".strip()
             else:
