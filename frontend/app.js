@@ -736,16 +736,8 @@ async function changeImageMode(imageId, mode) {
   }
 
   try {
-    const res = await api.setVariant(currentDraft.id, imageId, mode);
-    if (res.ok) {
-      currentDraft = await res.json();
-      renderGallery();
-    } else {
-      const err = await res.json().catch(() => ({}));
-      showToast(`Fehler bei der Bildbearbeitung: ${err.detail || res.statusText || "Serverfehler"}`, "error");
-      if (overlay) overlay.remove();
-      if (card) card.querySelectorAll("button").forEach(b => b.disabled = false);
-    }
+    currentDraft = await api.setVariant(currentDraft.id, imageId, mode);
+    renderGallery();
   } catch (err) {
     console.error("Failed to change mode", err);
     showToast(`Fehler bei der Bildbearbeitung: ${err.message}`, "error");
@@ -763,18 +755,9 @@ async function deleteImage(imageId) {
     card.style.opacity = "0.5";
   }
   try {
-    const res = await api.deleteImage(currentDraft.id, imageId);
-    if (res.ok) {
-      currentDraft = await res.json();
-      renderGallery();
-      showToast("Foto gelöscht.", "info");
-    } else {
-      showToast("Fehler beim Löschen des Fotos.", "error");
-      if (card) {
-        card.style.opacity = "1";
-        card.querySelectorAll("button").forEach(b => b.disabled = false);
-      }
-    }
+    currentDraft = await api.deleteImage(currentDraft.id, imageId);
+    renderGallery();
+    showToast("Foto gelöscht.", "info");
   } catch (err) {
     console.error("Failed to delete image", err);
     showToast(`Fehler beim Löschen des Fotos: ${err.message}`, "error");
@@ -858,23 +841,17 @@ async function uploadFiles(files) {
     formData.append("files", f);
   }
   try {
-    const res = await api.uploadImages(currentDraft.id, formData);
-    if (res.ok) {
-      currentDraft = await res.json();
-      renderGallery();
-      await loadDrafts();
-      showToast("Fotos erfolgreich hochgeladen & verarbeitet.", "success");
-    } else {
-      const errData = await res.json().catch(() => ({}));
-      if (res.status === 413) {
-        showToast("Upload abgelehnt: Dateigröße überschreitet maximales Limit (25 MB).", "error");
-      } else {
-        showToast(`Upload fehlgeschlagen: ${errData.detail || res.statusText || "Serverfehler"}`, "error");
-      }
-    }
+    currentDraft = await api.uploadImages(currentDraft.id, formData);
+    renderGallery();
+    await loadDrafts();
+    showToast("Fotos erfolgreich hochgeladen & verarbeitet.", "success");
   } catch (err) {
     console.error("Upload error", err);
-    showToast(`Fehler beim Upload: ${err.message}`, "error");
+    if (err.status === 413) {
+      showToast("Upload abgelehnt: Dateigröße überschreitet maximales Limit (25 MB).", "error");
+    } else {
+      showToast(`Upload fehlgeschlagen: ${err.message}`, "error");
+    }
   } finally {
     if (dropzoneP) dropzoneP.textContent = originalText;
     dropzoneEl.style.opacity = "1";
@@ -949,13 +926,12 @@ function setupEventListeners() {
     if (!currentDraft) return;
     syncDraftFromForm();
     try {
-      const res = await api.updateDraft(currentDraft);
-      if (res.ok) {
-        currentDraft = await res.json();
-        await loadDrafts();
-        populateForm();
-        showToast("Entwurf erfolgreich gespeichert!", "success");
-      } else if (res.status === 409) {
+      currentDraft = await api.updateDraft(currentDraft);
+      await loadDrafts();
+      populateForm();
+      showToast("Entwurf erfolgreich gespeichert!", "success");
+    } catch (err) {
+      if (err.status === 409) {
         showToast(
           "Entwurf wurde anderweitig aktualisiert (Konflikt). Änderungen wurden nicht überschrieben.",
           "warning",
@@ -971,12 +947,9 @@ function setupEventListeners() {
           }
         );
       } else {
-        const err = await res.json().catch(() => ({}));
-        showToast(`Fehler beim Speichern: ${err.detail || res.statusText || "Serverfehler"}`, "error");
+        console.error("Failed to save draft", err);
+        showToast(`Fehler beim Speichern: ${err.message}`, "error");
       }
-    } catch (err) {
-      console.error("Failed to save draft", err);
-      showToast(`Fehler beim Speichern: ${err.message}`, "error");
     }
   };
 
@@ -991,33 +964,26 @@ function setupEventListeners() {
     if (!currentDraft) return;
     syncDraftFromForm();
     // Save draft first and sync updated revision to prevent 409 on subsequent saves if analyze fails
-    const saveRes = await api.updateDraft(currentDraft);
-    if (!saveRes.ok) {
-      const saveErr = await saveRes.json().catch(() => ({}));
-      showToast(`Entwurf konnte vor der Analyse nicht gespeichert werden: ${saveErr.detail || saveRes.status}`, "error");
+    try {
+      currentDraft = await api.updateDraft(currentDraft);
+    } catch (saveErr) {
+      showToast(`Entwurf konnte vor der Analyse nicht gespeichert werden: ${saveErr.message}`, "error");
       return;
     }
-    currentDraft = await saveRes.json();
 
     btnAnalyze.disabled = true;
     analyzeSpinner.classList.remove("hidden");
     try {
-      const res = await api.analyzeDraft(currentDraft.id);
-      if (res.ok) {
-        currentDraft = await res.json();
-        await loadDrafts();
-        populateForm();
-        showToast("KI-Analyse abgeschlossen!", "success");
-      } else {
-        const err = await res.json().catch(() => ({}));
-        showToast(`Analyse fehlgeschlagen: ${err.detail || "Serverfehler"}`, "error");
-        if (err.detail && (err.detail.includes("API-Key") || err.detail.includes("Gemini"))) {
-          openSettingsModal();
-        }
-      }
+      currentDraft = await api.analyzeDraft(currentDraft.id);
+      await loadDrafts();
+      populateForm();
+      showToast("KI-Analyse abgeschlossen!", "success");
     } catch (err) {
       console.error("Analysis error", err);
-      showToast("Fehler bei der Analyse.", "error");
+      showToast(`Analyse fehlgeschlagen: ${err.message}`, "error");
+      if (err.message && (err.message.includes("API-Key") || err.message.includes("Gemini"))) {
+        openSettingsModal();
+      }
     } finally {
       btnAnalyze.disabled = false;
       analyzeSpinner.classList.add("hidden");
@@ -1106,17 +1072,11 @@ function setupEventListeners() {
       const formData = new FormData();
       formData.append("file", file);
       try {
-        const res = isZip ? await api.restoreBackup(formData) : await api.importDrafts(formData);
-        if (res.ok) {
-          const result = await res.json();
-          await loadDrafts();
-          await loadSettings();
-          const count = result.restored_drafts ?? result.imported_count ?? 0;
-          showToast(`Backup erfolgreich wiederhergestellt (${count} Entwürfe geladen).`, "success");
-        } else {
-          const err = await res.json().catch(() => ({}));
-          showToast(`Wiederherstellung fehlgeschlagen: ${err.detail || res.statusText}`, "error");
-        }
+        const result = isZip ? await api.restoreBackup(formData) : await api.importDrafts(formData);
+        await loadDrafts();
+        await loadSettings();
+        const count = result.restored_drafts ?? result.imported_count ?? 0;
+        showToast(`Backup erfolgreich wiederhergestellt (${count} Entwürfe geladen).`, "success");
       } catch (err) {
         showToast(`Wiederherstellung fehlgeschlagen: ${err.message}`, "error");
       } finally {
@@ -1423,12 +1383,9 @@ async function scrapePricesViaExtension() {
       currentDraft.price_analysis.verification_links = extResult.verification_links;
     }
 
-    const res = await api.updateDraft(currentDraft);
-    if (res.ok) {
-      currentDraft = await res.json();
-      await loadDrafts();
-      populateForm();
-    }
+    currentDraft = await api.updateDraft(currentDraft);
+    await loadDrafts();
+    populateForm();
   } catch (err) {
     console.error("Extension price scrape failed", err);
     showToast(`Preisrecherche fehlgeschlagen: ${err.message}`, "error");

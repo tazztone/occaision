@@ -4,7 +4,6 @@ import json
 import logging
 import os
 import secrets
-import sys
 import tempfile
 import threading
 import time
@@ -106,31 +105,15 @@ def save_persisted_config(data_dir: Path, updates: dict) -> None:
         pass
 
 
-def _save_to_env(updates: dict) -> None:
-    env_path = Path(".env")
-    if not env_path.exists() or "pytest" in sys.modules:
-        return
-    try:
-        lines = env_path.read_text(encoding="utf-8").splitlines()
-        keys_found = set()
-        new_lines = []
-        for line in lines:
-            matched = False
-            for k, v in updates.items():
-                if line.startswith(f"{k}="):
-                    new_lines.append(f"{k}={v}")
-                    keys_found.add(k)
-                    matched = True
-                    break
-            if not matched:
-                new_lines.append(line)
-        for k, v in updates.items():
-            if k not in keys_found:
-                new_lines.append(f"{k}={v}")
-        env_path.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
-        logger.info(f"[Config] {', '.join(updates.keys())} in .env gespeichert.")
-    except Exception as e:
-        logger.warning(f"Fehler beim Speichern in .env: {e}")
+ENV_CONFIG_MAP = {
+    "AI_PROVIDER": "ai_provider",
+    "GEMINI_API_KEY": "gemini_api_key",
+    "GEMINI_MODEL": "gemini_model",
+    "OPENROUTER_API_KEY": "openrouter_api_key",
+    "OPENROUTER_MODEL": "openrouter_model",
+    "ENABLE_SEARCH_GROUNDING": "enable_search_grounding",
+    "EUR_TO_CHF_RATE": "eur_to_chf_rate",
+}
 
 
 class CreateDraftRequest(BaseModel):
@@ -385,7 +368,7 @@ def create_app(
                 "default-src 'self'; "
                 "img-src 'self' data: blob:; "
                 "style-src 'self' 'unsafe-inline'; "
-                "script-src 'self' 'unsafe-inline'; "
+                "script-src 'self'; "
                 "connect-src 'self' http://127.0.0.1:8000 http://localhost:8000;"
             )
         return response
@@ -488,21 +471,6 @@ def create_app(
 
     @app.get("/api/config")
     def get_system_config():
-        # If key is missing or default placeholder, re-read directly from .env
-        if not cfg.gemini_api_key or cfg.gemini_api_key == "your_google_ai_studio_api_key_here":
-            env_file = Path(".env")
-            if env_file.exists():
-                try:
-                    for line in env_file.read_text(encoding="utf-8").splitlines():
-                        if line.startswith("GEMINI_API_KEY="):
-                            val = line.split("=", 1)[1].strip()
-                            if val and val != "your_google_ai_studio_api_key_here":
-                                cfg.gemini_api_key = val
-                                ai_svc.set_api_key(val, model_name=cfg.gemini_model)
-                                break
-                except Exception:
-                    pass
-
         key = cfg.gemini_api_key or ""
         has_key = bool(
             key
@@ -525,10 +493,13 @@ def create_app(
             clean_or = or_key.strip()
             masked_or = f"{clean_or[:6]}...{clean_or[-4:]}"
 
-        # Auto-upgrade deprecated gemini-2.5-flash / gemini-2.0-flash to gemini-3.8-flash removed: GET is idempotent and read-only
-
-        available_models = ai_svc.get_available_models()
+        available_models = ai_svc.get_cached_or_fallback_models()
         openrouter_models = ai_svc.get_openrouter_models()
+        env_locked_fields = [
+            field_name
+            for env_key, field_name in ENV_CONFIG_MAP.items()
+            if env_key in os.environ
+        ]
 
         return {
             "ai_provider": (cfg.ai_provider or "gemini").lower(),
@@ -542,72 +513,61 @@ def create_app(
             "masked_key": masked,
             "eur_to_chf_rate": cfg.eur_to_chf_rate,
             "available_models": available_models,
+            "env_locked_fields": env_locked_fields,
         }
 
     @app.get("/api/models")
-    def get_models():
-        return ai_svc.get_available_models()
+    async def get_models():
+        return await asyncio.to_thread(ai_svc.get_available_models)
 
     @app.post("/api/config")
     def update_system_config(body: UpdateSystemConfigRequest):
-        env_updates = {}
         persisted_updates = {}
         if body.ai_provider:
             prov = body.ai_provider.strip().lower()
             if prov in ("gemini", "openrouter"):
                 cfg.ai_provider = prov
                 ai_svc.provider = prov
-                env_updates["AI_PROVIDER"] = prov
                 persisted_updates["ai_provider"] = prov
 
         if body.gemini_model:
             cfg.gemini_model = body.gemini_model
             ai_svc.model_name = body.gemini_model
-            env_updates["GEMINI_MODEL"] = cfg.gemini_model
             persisted_updates["gemini_model"] = cfg.gemini_model
 
         if body.openrouter_model:
             cfg.openrouter_model = body.openrouter_model.strip()
             ai_svc.openrouter_model = cfg.openrouter_model
-            env_updates["OPENROUTER_MODEL"] = cfg.openrouter_model
             persisted_updates["openrouter_model"] = cfg.openrouter_model
 
         if body.openrouter_api_key is not None and body.openrouter_api_key.strip():
             new_or_key = body.openrouter_api_key.strip()
             cfg.openrouter_api_key = new_or_key
             ai_svc.set_openrouter_api_key(new_or_key, model_name=cfg.openrouter_model)
-            env_updates["OPENROUTER_API_KEY"] = new_or_key
             persisted_updates["openrouter_api_key"] = new_or_key
 
         if body.enable_search_grounding is not None:
             cfg.enable_search_grounding = body.enable_search_grounding
             ai_svc.enable_search_grounding = body.enable_search_grounding
-            env_updates["ENABLE_SEARCH_GROUNDING"] = "true" if cfg.enable_search_grounding else "false"
             persisted_updates["enable_search_grounding"] = cfg.enable_search_grounding
 
         if body.gemini_api_key is not None and body.gemini_api_key.strip():
             new_key = body.gemini_api_key.strip()
             cfg.gemini_api_key = new_key
             ai_svc.set_api_key(new_key, model_name=cfg.gemini_model)
-            env_updates["GEMINI_API_KEY"] = new_key
             persisted_updates["gemini_api_key"] = new_key
-            if "GEMINI_MODEL" not in env_updates:
-                env_updates["GEMINI_MODEL"] = cfg.gemini_model
+            if "gemini_model" not in persisted_updates:
                 persisted_updates["gemini_model"] = cfg.gemini_model
-            if "ENABLE_SEARCH_GROUNDING" not in env_updates:
-                env_updates["ENABLE_SEARCH_GROUNDING"] = "true" if cfg.enable_search_grounding else "false"
+            if "enable_search_grounding" not in persisted_updates:
                 persisted_updates["enable_search_grounding"] = cfg.enable_search_grounding
 
         if body.eur_to_chf_rate is not None and body.eur_to_chf_rate > 0:
             cfg.eur_to_chf_rate = round(float(body.eur_to_chf_rate), 4)
             ai_svc.eur_to_chf = cfg.eur_to_chf_rate
-            env_updates["EUR_TO_CHF_RATE"] = str(cfg.eur_to_chf_rate)
             persisted_updates["eur_to_chf_rate"] = cfg.eur_to_chf_rate
 
         if persisted_updates:
             save_persisted_config(cfg.data_dir, persisted_updates)
-        if env_updates:
-            _save_to_env(env_updates)
 
         return get_system_config()
 

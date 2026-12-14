@@ -90,11 +90,12 @@ const api = {
         kleinanzeigen: draft.kleinanzeigen,
         revision: draft.revision,
       };
-      return fetch(`/api/drafts/${encodeURIComponent(draft.id)}`, {
+      const res = await fetch(`/api/drafts/${encodeURIComponent(draft.id)}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
+      return parseResponse(res, "Failed to update draft");
     },
 
     async deleteDraft(id) {
@@ -102,29 +103,38 @@ const api = {
       return parseResponse(res, "Failed to delete draft");
     },
 
-    async analyzeDraft(id) {
-      return fetch(`/api/drafts/${encodeURIComponent(id)}/analyze`, { method: "POST" });
+    async analyzeDraft(id, options = null) {
+      const fetchOpts = { method: "POST" };
+      if (options && typeof options === "object") {
+        fetchOpts.headers = { "Content-Type": "application/json" };
+        fetchOpts.body = JSON.stringify(options);
+      }
+      const res = await fetch(`/api/drafts/${encodeURIComponent(id)}/analyze`, fetchOpts);
+      return parseResponse(res, "Analysis failed");
     },
 
     async uploadImages(draftId, formData) {
-      return fetch(`/api/drafts/${encodeURIComponent(draftId)}/images`, {
+      const res = await fetch(`/api/drafts/${encodeURIComponent(draftId)}/images`, {
         method: "POST",
         body: formData,
       });
+      return parseResponse(res, "Image upload failed");
     },
 
     async deleteImage(draftId, imageId) {
-      return fetch(`/api/drafts/${encodeURIComponent(draftId)}/images/${encodeURIComponent(imageId)}`, {
+      const res = await fetch(`/api/drafts/${encodeURIComponent(draftId)}/images/${encodeURIComponent(imageId)}`, {
         method: "DELETE",
       });
+      return parseResponse(res, "Failed to delete image");
     },
 
     async setVariant(draftId, imageId, mode) {
-      return fetch(`/api/drafts/${encodeURIComponent(draftId)}/images/${encodeURIComponent(imageId)}`, {
+      const res = await fetch(`/api/drafts/${encodeURIComponent(draftId)}/images/${encodeURIComponent(imageId)}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ active_mode: mode }),
       });
+      return parseResponse(res, "Failed to update image mode");
     },
 
     async exportDrafts() {
@@ -132,10 +142,11 @@ const api = {
     },
 
     async importDrafts(formData) {
-      return fetch("/api/drafts/import", {
+      const res = await fetch("/api/drafts/import", {
         method: "POST",
         body: formData,
       });
+      return parseResponse(res, "Failed to import drafts");
     },
 
     async exportBackup() {
@@ -143,10 +154,11 @@ const api = {
     },
 
     async restoreBackup(formData) {
-      return fetch("/api/backup/restore", {
+      const res = await fetch("/api/backup/restore", {
         method: "POST",
         body: formData,
       });
+      return parseResponse(res, "Failed to restore backup");
     },
   };
 

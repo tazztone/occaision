@@ -365,6 +365,13 @@ class AIService:
         self._models_cache = None
         self._models_cache_time = 0.0
 
+    def get_cached_or_fallback_models(self) -> List[Dict[str, str]]:
+        """Non-blocking model list for read-only config endpoint."""
+        now = time.time()
+        if self._models_cache and (now - self._models_cache_time < self._models_cache_ttl):
+            return list(self._models_cache)
+        return list(FALLBACK_MODELS)
+
     def get_available_models(self) -> List[Dict[str, str]]:
         """Query Gemini API for available models or fallback to recommended list.
         Includes TTL caching and offline/test guards.
@@ -422,29 +429,18 @@ class AIService:
                 results.append({"id": name, "label": label})
 
             def sort_key(item):
-                nid = item["id"]
-                priority = 99
-                if "3.8-flash" in nid:
-                    priority = 1
-                elif "3.7-flash" in nid:
-                    priority = 2
-                elif "3.6-flash" in nid:
-                    priority = 3
-                elif "3.5-flash" in nid:
-                    priority = 4
-                elif "flash-latest" in nid:
-                    priority = 5
-                elif "3.1-flash-lite" in nid:
-                    priority = 6
-                elif "3.5-flash-lite" in nid:
-                    priority = 7
-                elif "flash-lite-latest" in nid:
-                    priority = 8
-                elif "pro-latest" in nid:
-                    priority = 9
-                elif "2.5-pro" in nid:
-                    priority = 10
-                return (priority, nid)
+                nid = item["id"].lower()
+                ver_match = re.search(r"(\d+)\.(\d+)", nid)
+                major, minor = (int(ver_match.group(1)), int(ver_match.group(2))) if ver_match else (0, 0)
+                if "flash" in nid and "lite" not in nid:
+                    family = 0 if "latest" not in nid else 1
+                elif "flash-lite" in nid:
+                    family = 2
+                elif "pro" in nid:
+                    family = 3
+                else:
+                    family = 4
+                return (family, -major, -minor, nid)
 
             results.sort(key=sort_key)
             if results:

@@ -123,6 +123,8 @@ def test_dashboard_csp_header(temp_data_dir: Path):
     csp = res.headers.get("content-security-policy", "")
     assert "default-src" in csp
     assert "'self'" in csp
+    assert "script-src 'self';" in csp
+    assert "script-src 'self' 'unsafe-inline'" not in csp
 
 
 def test_content_js_safe_description_rendering():
@@ -231,9 +233,21 @@ def test_durable_config_persistence_and_read_only_get(temp_data_dir: Path):
     assert cfg2["enable_search_grounding"] is False
     assert cfg2["gemini_api_key_configured"] is True
 
-    # 3. GET /api/config must not mutate model
+    # 3. GET /api/config must not mutate model and must report env_locked_fields
     res_cfg_again = client2.get("/api/config")
     assert res_cfg_again.json()["gemini_model"] == "custom-model-id"
+    assert isinstance(res_cfg_again.json().get("env_locked_fields"), list)
+
+
+def test_config_reports_env_locked_fields(temp_data_dir: Path, monkeypatch):
+    monkeypatch.setenv("GEMINI_MODEL", "env-locked-model")
+    test_settings = Settings(data_dir=temp_data_dir, require_auth=False, gemini_model="env-locked-model")
+    app = create_app(settings=test_settings)
+    client = TestClient(app)
+
+    res = client.get("/api/config")
+    assert res.status_code == 200
+    assert "gemini_model" in res.json()["env_locked_fields"]
 
 
 def test_empty_price_sources_preserved_and_has_extension_prices_semantics(temp_data_dir: Path):
