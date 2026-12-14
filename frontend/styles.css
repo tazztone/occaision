@@ -974,3 +974,97 @@ textarea:focus {
   color: #065f46 !important;
   background: #ecfdf5 !important;
 }
+
+/* Mobile Responsive PWA Layout */
+.header-title-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.btn-mobile-sidebar {
+  display: none;
+  white-space: nowrap;
+}
+
+.sidebar-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.45);
+  z-index: 40;
+}
+
+@media (max-width: 768px) {
+  html, body {
+    overflow: auto;
+    height: auto;
+  }
+
+  .app-layout {
+    height: auto;
+    min-height: 100vh;
+    width: 100%;
+    flex-direction: column;
+  }
+
+  .sidebar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: 85vw;
+    max-width: 320px;
+    min-width: 0;
+    z-index: 50;
+    transform: translateX(-100%);
+    transition: transform 0.2s ease;
+    box-shadow: 0 10px 25px rgba(0, 0, 0, 0.2);
+  }
+
+  .sidebar.mobile-open {
+    transform: translateX(0);
+  }
+
+  .btn-mobile-sidebar {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+
+  .main-content {
+    overflow: visible;
+    height: auto;
+    padding: 12px;
+  }
+
+  .main-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .header-actions {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .form-row {
+    flex-direction: column;
+  }
+
+  .action-bar {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .btn, .platform-tab, select, input[type="text"], input[type="number"], input[type="password"] {
+    min-height: 44px;
+  }
+
+  .platform-grid {
+    grid-template-columns: 1fr;
+  }
+}

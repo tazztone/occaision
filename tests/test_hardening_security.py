@@ -539,6 +539,63 @@ def test_csrf_cookie_mutation_origin_validation(temp_data_dir: Path):
     assert res_get.status_code == 200
 
 
+def test_opt_in_allowed_hosts_origins_and_https_secure_cookie(temp_data_dir: Path):
+    test_settings = Settings(
+        data_dir=temp_data_dir,
+        require_auth=True,
+        allowed_hosts="occaision.example.com, *, 192.168.1.50:8000",
+        allowed_origins="https://occaision.example.com/, *",
+    )
+    storage = StorageService(data_dir=temp_data_dir)
+    image_service = ImageService(data_dir=temp_data_dir)
+    app = create_app(settings=test_settings, storage_service=storage, image_service=image_service)
+    client = TestClient(app)
+    token = (temp_data_dir / "auth_token.txt").read_text(encoding="utf-8").strip()
+
+    # 1. Configured Proxmox domain is allowed
+    res_ok = client.get(
+        "/api/drafts",
+        headers={"Host": "occaision.example.com", "Authorization": f"Bearer {token}"},
+    )
+    assert res_ok.status_code == 200
+
+    # 2. Wildcard '*' is ignored; untrusted hosts still return 403
+    res_evil = client.get(
+        "/api/drafts",
+        headers={"Host": "evil.example.com", "Authorization": f"Bearer {token}"},
+    )
+    assert res_evil.status_code == 403
+
+    # 3. Configured origin passes CORS & CSRF; wildcard never returned
+    res_cors = client.options(
+        "/api/drafts",
+        headers={
+            "Host": "occaision.example.com",
+            "Origin": "https://occaision.example.com",
+            "Access-Control-Request-Method": "GET",
+        },
+    )
+    assert res_cors.headers.get("access-control-allow-origin") == "https://occaision.example.com"
+
+    client.cookies.set("occaision_token", token)
+    res_csrf_ok = client.post(
+        "/api/auth/pairing-code",
+        headers={"Host": "occaision.example.com", "Origin": "https://occaision.example.com"},
+    )
+    assert res_csrf_ok.status_code == 200
+
+    # 4. HTTPS proxy header sets Secure attribute on session cookie
+    res_root = client.get(
+        "/",
+        headers={"Host": "occaision.example.com", "X-Forwarded-Proto": "https"},
+    )
+    assert res_root.status_code == 200
+    set_cookie = res_root.headers.get("set-cookie", "").lower()
+    assert "occaision_token=" in set_cookie
+    assert "secure" in set_cookie
+
+
+
 
 
 

@@ -1,0 +1,19 @@
+# OccAIsion Proxmox SaaS Reverse Proxy (Caddy 2)
+#
+# SECURITY WARNING:
+# OccAIsion auto-issues a session cookie on GET / for zero-friction local usage.
+# Keep basic_auth enabled below (or restrict access strictly to a private Tailscale/WireGuard
+# network) so unauthorized visitors cannot access drafts or spend AI API credits.
+#
+# Generate a bcrypt password hash:
+#   docker run --rm caddy:2-alpine caddy hash-password --plaintext 'CHANGE_ME'
+
+occaision.example.com {
+    basic_auth {
+        admin $2a$14$REPLACE_WITH_OUTPUT_OF_CADDY_HASH_PASSWORD
+    }
+
+    reverse_proxy occaision:8000 {
+        header_up X-Forwarded-Proto {scheme}
+    }
+}

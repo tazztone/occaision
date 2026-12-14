@@ -44,11 +44,16 @@ Dieses Dokument beschreibt die lokale Entwicklungsumgebung, Testausführung und 
 
    > **Hinweis OpenRouter (`:free`):** Für kostenlose Modelle wie `meta/muse-ember-1.1:free` muss unter `https://openrouter.ai/settings/privacy` die Option für Free-Modelle aktiviert sein, sonst antwortet OpenRouter mit `404 Data Policy`.
 
-5. **Lokalen Backend-Server starten:**
+5. **Lokalen Backend-Server starten (1-Klick-Launcher):**
+   ```bash
+   make run
+   ```
+   `make run` (via `scripts/start.sh`) legt `.env` bei Bedarf automatisch aus `.env.example` an und startet `uvicorn` auf `http://127.0.0.1:8000`. Alternativ direkt mit Auto-Reload:
    ```bash
    uvicorn backend.main:app --reload --host 127.0.0.1 --port 8000
    ```
-   * Dashboard im Browser: [http://127.0.0.1:8000](http://127.0.0.1:8000)
+   * Dashboard im Browser: [http://127.0.0.1:8000](http://127.0.0.1:8000) (API-Key kann direkt im Inline-Schnellstart-Banner eingetragen werden)
+   * Proxmox / Self-Hosted SaaS (HTTPS + Caddy Basic-Auth): siehe `docker-compose.saas.yml` & `Caddyfile.example` (`docker-compose.yml` bleibt strikt Loopback-only).
    * API-Dokumentation (Swagger UI): [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
    * Persistenz: Entwürfe und Presets werden in `data/occaision.db` (SQLite, WAL-Modus) gespeichert; bestehende `data/drafts.json` / `data/settings.json` werden beim ersten Start automatisch migriert.
    * Architektur-Module: `backend/platforms.py` (Plattform-Registry), `backend/middleware.py` (Host/Auth/CSRF/CSP), `extension/lib/` & `extension/scrapers/` & `extension/autofill/` (Zero-Bundler MV3-Module), `frontend/gallery.js` & `frontend/scraper_bridge.js`.
@@ -79,6 +84,9 @@ Das Projekt folgt einem strikten **Test-Driven Development (TDD)**-Ansatz. Die a
 
 ### Schnellstart via Makefile:
 ```bash
+# Lokalen Server starten (legt .env bei Bedarf automatisch an)
+make run
+
 # Alle Prüfungen ausführen (Linter, JS-Syntax & gesamte Testsuite)
 make check
 

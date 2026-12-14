@@ -734,6 +734,32 @@ def test_frontend_scripts_browser_coexistence():
     assert res.returncode == 0, f"Frontend scripts browser coexistence failed: {res.stderr}"
 
 
+def test_pwa_manifest_neutral_branding_and_ux_elements(test_app):
+    client = TestClient(test_app)
+
+    res_manifest = client.get("/manifest.webmanifest")
+    assert res_manifest.status_code == 200
+    manifest = res_manifest.json()
+    assert manifest["name"] == "OccAIsion"
+    assert manifest["short_name"] == "OccAIsion"
+    assert manifest["display"] == "standalone"
+    assert len(manifest.get("icons", [])) >= 1
+
+    manifest_lower = res_manifest.text.lower()
+    for forbidden in ("tutti", "ricardo", "ebay", "kleinanzeigen", "idealo", "toppreise", "digitec", "galaxus"):
+        assert forbidden not in manifest_lower, f"Neutral branding violation in manifest.webmanifest: {forbidden}"
+
+    res_icon = client.get("/icon.svg")
+    assert res_icon.status_code == 200
+
+    res_html = client.get("/")
+    assert res_html.status_code == 200
+    html = res_html.text
+    for el_id in ("onboarding-banner", "extension-status-pill", "platform-tabs", "raw-sources-details", "btn-mobile-sidebar"):
+        assert f'id="{el_id}"' in html, f"Missing #{el_id} in dashboard HTML"
+
+
+
 
 
 

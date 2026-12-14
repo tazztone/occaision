@@ -109,6 +109,9 @@ const onboardingKeyInput = document.getElementById("onboarding-openrouter-key");
 const btnOnboardingSave = document.getElementById("btn-onboarding-save");
 const platformTabsEl = document.getElementById("platform-tabs");
 const sectionPlatformsEl = document.getElementById("section-platforms");
+const sidebarEl = document.getElementById("sidebar");
+const sidebarBackdropEl = document.getElementById("sidebar-backdrop");
+const btnMobileSidebar = document.getElementById("btn-mobile-sidebar");
 const settingsModal = document.getElementById("settings-modal");
 const btnCloseSettings = document.getElementById("btn-close-settings");
 const btnCancelSettings = document.getElementById("btn-cancel-settings");
@@ -708,7 +711,13 @@ function renderDraftList() {
   });
 }
 
+function setMobileSidebarOpen(open) {
+  if (sidebarEl) sidebarEl.classList.toggle("mobile-open", open);
+  if (sidebarBackdropEl) sidebarBackdropEl.classList.toggle("hidden", !open);
+}
+
 async function selectDraft(draftId) {
+  setMobileSidebarOpen(false);
   if (isDirty && currentDraft && currentDraft.id !== draftId && !isAnalyzing) {
     await saveDraft({ silent: true });
   } else if (autoSaveTimer) {
@@ -969,6 +978,16 @@ function setupEventListeners() {
   }
   if (kleinanzeigenTitle) {
     kleinanzeigenTitle.oninput = () => updateCharCounter(kleinanzeigenTitle, kleinanzeigenTitleCount, 65);
+  }
+
+  if (btnMobileSidebar) {
+    btnMobileSidebar.onclick = () => {
+      const open = sidebarEl ? !sidebarEl.classList.contains("mobile-open") : false;
+      setMobileSidebarOpen(open);
+    };
+  }
+  if (sidebarBackdropEl) {
+    sidebarBackdropEl.onclick = () => setMobileSidebarOpen(false);
   }
 
   btnSaveDraft.onclick = () => saveDraft({ silent: false });

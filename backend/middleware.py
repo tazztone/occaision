@@ -98,7 +98,8 @@ def register_middleware(app: FastAPI, cfg: Settings, auth_token: str) -> None:
             return await call_next(request)
 
         if (
-            path == "/api/health"
+            request.method == "OPTIONS"
+            or path == "/api/health"
             or path == "/health"
             or path == "/api/auth/pair"
             or not path.startswith("/api/")

@@ -1,0 +1,51 @@
+# Proxmox / Self-Hosted SaaS Deployment Overlay
+# Usage:
+#   1. cp Caddyfile.example Caddyfile
+#   2. Replace occaision.example.com and set a strong basic_auth hash via:
+#        docker run --rm caddy:2-alpine caddy hash-password --plaintext 'your-password'
+#   3. Set OCCAISION_DOMAIN and OPENROUTER_API_KEY in .env
+#   4. docker compose -f docker-compose.saas.yml up -d --build
+#
+# Note: docker-compose.yml remains strictly loopback-only (127.0.0.1:8000).
+
+services:
+  occaision:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: occaision:latest
+    container_name: occaision-saas
+    restart: unless-stopped
+    expose:
+      - "8000"
+    volumes:
+      - ./data:/app/data
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      - HOST=0.0.0.0
+      - PORT=8000
+      - REQUIRE_AUTH=true
+      - AI_PROVIDER=${AI_PROVIDER:-openrouter}
+      - OPENROUTER_MODEL=${OPENROUTER_MODEL:-meta/muse-ember-1.1:free}
+      - ALLOWED_HOSTS=${OCCAISION_DOMAIN:-occaision.example.com}
+      - ALLOWED_ORIGINS=https://${OCCAISION_DOMAIN:-occaision.example.com}
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: occaision-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - occaision
+
+volumes:
+  caddy_data:
+  caddy_config:
