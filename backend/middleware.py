@@ -8,12 +8,56 @@ from fastapi.responses import JSONResponse
 
 from backend.config import Settings
 
+DEFAULT_ALLOWED_HOSTS = frozenset({"127.0.0.1", "localhost", "testserver"})
+DEFAULT_ALLOWED_ORIGINS = (
+    "http://127.0.0.1:8000",
+    "http://localhost:8000",
+    "http://127.0.0.1",
+    "http://localhost",
+)
 
-def is_trusted_origin(origin: Optional[str]) -> bool:
+
+def parse_allowed_hosts(raw: str) -> set[str]:
+    hosts = set(DEFAULT_ALLOWED_HOSTS)
+    for entry in (raw or "").split(","):
+        cleaned = entry.strip().lower()
+        if not cleaned or cleaned == "*":
+            continue
+        if "://" in cleaned:
+            cleaned = (urllib.parse.urlsplit(cleaned).hostname or "").lower()
+        else:
+            cleaned = cleaned.split(":")[0].strip()
+        if cleaned and cleaned != "*":
+            hosts.add(cleaned)
+    return hosts
+
+
+def parse_allowed_origins(raw: str) -> list[str]:
+    origins = list(DEFAULT_ALLOWED_ORIGINS)
+    seen = set(origins)
+    for entry in (raw or "").split(","):
+        cleaned = entry.strip().rstrip("/")
+        if not cleaned or cleaned == "*":
+            continue
+        parsed = urllib.parse.urlsplit(cleaned)
+        if parsed.scheme in ("http", "https") and parsed.netloc and cleaned not in seen:
+            origins.append(cleaned)
+            seen.add(cleaned)
+    return origins
+
+
+def is_trusted_origin(
+    origin: Optional[str],
+    allowed_hosts: Optional[set[str]] = None,
+    allowed_origins: Optional[set[str]] = None,
+) -> bool:
     if not origin:
         return False
+    cleaned = origin.strip().rstrip("/")
+    if allowed_origins and cleaned in allowed_origins:
+        return True
     try:
-        parsed = urllib.parse.urlsplit(origin)
+        parsed = urllib.parse.urlsplit(cleaned)
     except Exception:
         return False
 
@@ -21,27 +65,26 @@ def is_trusted_origin(origin: Optional[str]) -> bool:
         return bool(parsed.netloc or parsed.path)
     if parsed.scheme in ("http", "https"):
         host = (parsed.hostname or "").lower()
-        return host in {"127.0.0.1", "localhost", "testserver"}
+        hosts = allowed_hosts if allowed_hosts is not None else DEFAULT_ALLOWED_HOSTS
+        return host in hosts
     return False
 
 
 def register_middleware(app: FastAPI, cfg: Settings, auth_token: str) -> None:
+    allowed_hosts_set = parse_allowed_hosts(cfg.allowed_hosts)
+    allowed_origins_list = parse_allowed_origins(cfg.allowed_origins)
+    allowed_origins_set = set(allowed_origins_list)
+
     @app.middleware("http")
     async def validate_host_header(request: Request, call_next):
         host = request.headers.get("host", "").split(":")[0].lower()
-        allowed_hosts = {"127.0.0.1", "localhost", "testserver"}
-        if host and host not in allowed_hosts:
+        if host and host not in allowed_hosts_set:
             return JSONResponse(status_code=403, content={"detail": f"Untrusted Host: {host}"})
         return await call_next(request)
 
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=[
-            "http://127.0.0.1:8000",
-            "http://localhost:8000",
-            "http://127.0.0.1",
-            "http://localhost",
-        ],
+        allow_origins=allowed_origins_list,
         allow_origin_regex=r"^moz-extension://.*",
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
@@ -62,11 +105,16 @@ def register_middleware(app: FastAPI, cfg: Settings, auth_token: str) -> None:
         ):
             response = await call_next(request)
             if path == "/":
+                is_https = (
+                    request.url.scheme == "https"
+                    or request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower() == "https"
+                )
                 response.set_cookie(
                     key="occaision_token",
                     value=auth_token,
                     httponly=True,
                     samesite="strict",
+                    secure=is_https,
                     path="/",
                 )
             return response
@@ -92,7 +140,7 @@ def register_middleware(app: FastAPI, cfg: Settings, auth_token: str) -> None:
                 )
             origin = request.headers.get("origin")
             if origin:
-                if not is_trusted_origin(origin):
+                if not is_trusted_origin(origin, allowed_hosts_set, allowed_origins_set):
                     return JSONResponse(
                         status_code=status.HTTP_403_FORBIDDEN,
                         content={"detail": f"Untrusted origin: {origin}"},
@@ -103,7 +151,7 @@ def register_middleware(app: FastAPI, cfg: Settings, auth_token: str) -> None:
                     try:
                         parsed_ref = urllib.parse.urlsplit(referer)
                         ref_origin = f"{parsed_ref.scheme}://{parsed_ref.netloc}"
-                        if not is_trusted_origin(ref_origin):
+                        if not is_trusted_origin(ref_origin, allowed_hosts_set, allowed_origins_set):
                             return JSONResponse(
                                 status_code=status.HTTP_403_FORBIDDEN,
                                 content={"detail": f"Untrusted referer origin: {ref_origin}"},

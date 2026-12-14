@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     host: str = "127.0.0.1"
     port: int = 8000
     require_auth: bool = True
+    allowed_hosts: str = ""
+    allowed_origins: str = ""
 
     model_config = SettingsConfigDict(
         env_file=".env",

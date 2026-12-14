@@ -6,10 +6,14 @@ import pytest
 from PIL import Image
 from PIL.ExifTags import GPS, Base
 
+from backend.config import Settings
+
 pillow_heif.register_heif_opener()
 
 @pytest.fixture(autouse=True)
 def setup_test_env(monkeypatch):
+    # Isolate tests from developer's local .env without polluting os.environ (preserves env_locked_fields semantics)
+    monkeypatch.setitem(Settings.model_config, "env_file", None)
     # Default to False for existing tests that don't pass auth; security tests override with Settings(require_auth=True)
     monkeypatch.setenv("REQUIRE_AUTH", "false")
 
