@@ -492,7 +492,7 @@
         <div class="form-group">
           <label for="cfg-ai-provider">KI-Anbieter:</label>
           <select id="cfg-ai-provider">
-            <option value="openrouter">OpenRouter (z.B. meta/muse-ember-1.1:free)</option>
+            <option value="openrouter">OpenRouter (z.B. deepseek/deepseek-flash-latest, ZDR)</option>
             <option value="gemini">Google Gemini (AI Studio)</option>
           </select>
         </div>
@@ -512,8 +512,9 @@
 
           <div class="form-group">
             <label for="cfg-openrouter-model">OpenRouter Modell:</label>
-            <input type="text" id="cfg-openrouter-model" list="cfg-openrouter-models-list" placeholder="meta/muse-ember-1.1:free" />
+            <input type="text" id="cfg-openrouter-model" list="cfg-openrouter-models-list" placeholder="deepseek/deepseek-flash-latest" />
             <datalist id="cfg-openrouter-models-list">
+              <option value="deepseek/deepseek-flash-latest"></option>
               <option value="meta/muse-ember-1.1:free"></option>
             </datalist>
           </div>
@@ -633,7 +634,7 @@
 
         <div class="form-group">
           <label>Konfigurationsdatei (.env):</label>
-          <span class="field-hint">Alternativ kannst du den Key direkt in der Datei <code>.env</code> im Projektordner als <code>GEMINI_API_KEY=...</code> eintragen.</span>
+          <span class="field-hint">Alternativ kannst du den Key direkt in der Datei <code>.env</code> im Projektordner als <code>OPENROUTER_API_KEY=...</code> oder <code>GEMINI_API_KEY=...</code> eintragen.</span>
         </div>
       </div>
       <div class="modal-footer">

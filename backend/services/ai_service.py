@@ -301,6 +301,7 @@ FALLBACK_MODELS: List[Dict[str, str]] = [
 OPENROUTER_API_URL = "https://openrouter.ai/api/v1/chat/completions"
 
 OPENROUTER_FALLBACK_MODELS: List[Dict[str, str]] = [
+    {"id": "deepseek/deepseek-flash-latest", "label": "DeepSeek Flash Latest (Vision, ZDR)"},
     {"id": "meta/muse-ember-1.1:free", "label": "Meta Muse Ember 1.1 (Free, Vision)"},
     {"id": "google/gemma-3-27b-it:free", "label": "Google Gemma 3 27B (Free, Vision)"},
     {"id": "qwen/qwen2.5-vl-72b-instruct:free", "label": "Qwen 2.5 VL 72B (Free, Vision)"},
@@ -317,7 +318,8 @@ class AIService:
         eur_to_chf: float = 0.94,
         provider: str = "gemini",
         openrouter_api_key: str = "",
-        openrouter_model: str = "meta/muse-ember-1.1:free",
+        openrouter_model: str = "deepseek/deepseek-flash-latest",
+        openrouter_zdr: bool = True,
     ):
         self.api_key = api_key
         self.model_name = model_name
@@ -325,7 +327,8 @@ class AIService:
         self.eur_to_chf = eur_to_chf
         self.provider = (provider or "gemini").lower()
         self.openrouter_api_key = openrouter_api_key
-        self.openrouter_model = openrouter_model or "meta/muse-ember-1.1:free"
+        self.openrouter_model = openrouter_model or "deepseek/deepseek-flash-latest"
+        self.openrouter_zdr = bool(openrouter_zdr)
         self._client: Optional[genai.Client] = None
         self._http_client: Optional[httpx.AsyncClient] = None
         self._models_cache: Optional[List[Dict[str, str]]] = None
@@ -509,7 +512,7 @@ class AIService:
             )
 
         sys_text = (system_instruction or SYSTEM_INSTRUCTION).strip()
-        payload = {
+        payload: Dict[str, Any] = {
             "model": self.openrouter_model,
             "temperature": 0.2,
             "messages": [
@@ -517,6 +520,8 @@ class AIService:
                 {"role": "user", "content": user_content},
             ],
         }
+        if self.openrouter_zdr:
+            payload["provider"] = {"zdr": True}
         headers = {
             "Authorization": f"Bearer {key}",
             "Content-Type": "application/json",

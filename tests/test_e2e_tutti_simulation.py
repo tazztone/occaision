@@ -84,10 +84,28 @@ async def test_openrouter_provider_multimodal_payload_and_errors(tmp_path: Path)
     assert captured["headers"]["Authorization"] == "Bearer sk-or-v1-test-key-1234567890"
     assert captured["headers"]["X-Title"] == "OccAIsion"
     assert captured["json"]["model"] == "meta/muse-ember-1.1:free"
+    assert captured["json"]["provider"] == {"zdr": True}
     user_parts = captured["json"]["messages"][1]["content"]
     assert user_parts[0]["type"] == "text"
     assert user_parts[1]["type"] == "image_url"
     assert user_parts[1]["image_url"]["url"].startswith("data:image/jpeg;base64,")
+
+    svc_no_zdr = AIService(
+        api_key="",
+        provider="openrouter",
+        openrouter_api_key="sk-or-v1-test-key-1234567890",
+        openrouter_zdr=False,
+    )
+    captured.clear()
+    with patch("backend.services.ai_service.httpx.AsyncClient", return_value=mock_client):
+        await svc_no_zdr._call_openrouter("Analysiere dieses Bild", [img_path.read_bytes()])
+    assert captured["json"]["model"] == "deepseek/deepseek-flash-latest"
+    assert "provider" not in captured["json"]
+
+    default_cfg = Settings(_env_file=None)
+    assert default_cfg.ai_provider == "openrouter"
+    assert default_cfg.openrouter_model == "deepseek/deepseek-flash-latest"
+    assert default_cfg.openrouter_zdr is True
 
 
 def test_openrouter_config_persistence_and_error_mapping(temp_data_dir: Path):

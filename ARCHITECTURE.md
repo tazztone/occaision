@@ -76,6 +76,7 @@ Loaded in order by `index.html`: `api.js` → `toast.js` → `gallery.js` → `s
 - `background.js`: CORS/CSP proxy, auth token handling, `isDashboardSender`, `ALLOWED_EXTERNAL_IMAGE_HOSTS` SSRF guard (`10 MB` cap), deduplicated hybrid scraper, Node.js `require()` loader & `module.exports`.
 - `content.js`: Shadow DOM Smart-Panel (`#occaision-panel-host`), dashboard `window.postMessage` bridge, step orchestration, eBay multi-page auto-resume via `sessionStorage`, Node.js `require()` loader & `module.exports`.
 - `lib/price_parser.js`: URL builders, price parsing, JSON-LD extraction, token-overlap product matching, 10%-trimmed median stats.
+- `lib/page_extractor.js`: self-contained DOM card extractor shared by `background.js` (`executeScript({ func })`) and `content.js` (`EXTRACT_PAGE_DATA`).
 - `scrapers/{ebay,kleinanzeigen,ricardo,tutti,idealo,toppreise,digitec}.js`: per-source HTML/DOM parsers.
 - `autofill/{dom,platforms,ricardo,tutti,ebay}.js`: hostname detection, native value setters, `contenteditable`/iframe description writer, MUI v5 combobox helper, Xray-safe `DataTransfer` upload, platform-specific wizard steps.
 - `panel.css`: Shadow DOM panel stylesheet (`web_accessible_resources`).
@@ -99,7 +100,7 @@ Loaded in order by `index.html`: `api.js` → `toast.js` → `gallery.js` → `s
 - One-time startup migration moves legacy `data/drafts.json` and `data/settings.json` to `*.migrated.bak`.
 - Every mutation checks `revision`; stale updates raise `RevisionConflictError` (`409 Conflict`).
 - Corrupt DB/JSON files are copied to `<name>.corrupt.<timestamp>` before raising `StorageCorruptedError` (`500`).
-- Full ZIP backup (`occaision_backup_v1`, max restore `500 MB`) validates paths against traversal, verifies SHA-256 checksums from `manifest.json`, stages files, and rolls back on failure.
+- Full ZIP backup (`occaision_backup_v1`, max compressed upload `500 MB`, max uncompressed `1 GB`, max `10,000` entries) validates paths against traversal, rejects symlinks, stream-extracts within the uncompressed cap, verifies SHA-256 checksums from `manifest.json`, stages files, and rolls back on failure.
 - JSON import/export (`MAX_IMPORT_SIZE = 10 MB`) remains available for metadata-only backups.
 - Startup moves orphaned image folders (without matching DB rows) into `data/quarantine/`.
 
@@ -113,8 +114,8 @@ Loaded in order by `index.html`: `api.js` → `toast.js` → `gallery.js` → `s
 
 ### Config Precedence & Platforms
 - Precedence: environment variables > `data/config.json` (mode `0600`) > `Settings` defaults (`backend/config.py`).
-- `GET /api/config` is read-only and reports `env_locked_fields`.
-- If `AI_PROVIDER` is unset in env and `config.json`, `create_app()` auto-selects `openrouter` when a non-placeholder `OPENROUTER_API_KEY` is set without a Gemini key.
+- `GET /api/config` is read-only and reports `env_locked_fields`. `POST /api/config` skips env-locked fields so unlocked keys (e.g., onboarding banner) still persist.
+- If `AI_PROVIDER` is unset in env and `config.json`, `create_app()` defaults to `openrouter` (`deepseek/deepseek-flash-latest`, `OPENROUTER_ZDR=true`) and auto-switches to `gemini` when only a non-placeholder `GEMINI_API_KEY` is set.
 - `backend/platforms.py` enforces title/description caps and legal disclaimers:
   - `ricardo` (CH, CHF): title ≤ 60, `ß` → `ss`, `SWISS_LEGAL_DISCLAIMER`.
   - `tutti` (CH, CHF): title ≤ 60, desc ≤ 4000, `ß` → `ss`, `SWISS_LEGAL_DISCLAIMER`.
@@ -127,7 +128,7 @@ Loaded in order by `index.html`: `api.js` → `toast.js` → `gallery.js` → `s
 - **Auth & pairing:** `data/auth_token.txt` (mode `0600`) stores the local token. `GET /` issues an `HttpOnly`, `SameSite=Strict` cookie (`occaision_token`, `Secure` over HTTPS). `/api/auth/pairing-code` mints 6-digit single-use codes (`60s` TTL, max `100`). Extension uses `Authorization: Bearer <token>`.
 - **CSRF & Host checks:** Cookie-authenticated writes verify `Sec-Fetch-Site != cross-site` and validate `Origin`/`Referer` against allowed hosts/origins. Untrusted `Host` headers return `403`.
 - **CSP & XSS:** Static HTML/JS/CSS responses emit `no-cache` headers and CSP:
-  `default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' http://127.0.0.1:8000 http://localhost:8000;`
+  `default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self' http://127.0.0.1:<port> http://localhost:<port>;`
 - **Extension guards:** Smart-Panel renders in Shadow DOM; `SET_AUTH_TOKEN` and `SCRAPE_ALL_PRICE_SOURCES` require `isDashboardSender`; `FETCH_EXTERNAL_IMAGE` restricts hosts to `ALLOWED_EXTERNAL_IMAGE_HOSTS` (`ebayimg.com`, `ricardostatic.ch`, `kleinanzeigen.de`, `tutti.ch`), image content types, and `10 MB`.
 - **Path safety:** Every ID matches `^[a-zA-Z0-9_-]{1,64}$` and resolves via `resolve_safe_path`.
 

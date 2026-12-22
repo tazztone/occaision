@@ -14,6 +14,13 @@ const _galleryExports = (typeof require === "function") ? require("./gallery.js"
 let currentDraft = null;
 let drafts = [];
 let settings = null;
+const DEFAULT_OPENROUTER_MODEL = "deepseek/deepseek-flash-latest";
+const platformLimits = {
+  ricardo: { title: 60 },
+  tutti: { title: 60, desc: 4000 },
+  ebay_de: { title: 80 },
+  kleinanzeigen: { title: 65 },
+};
 
 // DOM Elements
 const draftListEl = document.getElementById("draft-list");
@@ -374,6 +381,7 @@ async function init() {
     }
   } catch (_) {}
   await loadSettings();
+  await loadPlatforms();
   await loadSystemConfig();
   await loadDrafts();
   setupEventListeners();
@@ -412,7 +420,7 @@ async function loadSystemConfig() {
       });
     }
     if (cfgOpenRouterModel) {
-      cfgOpenRouterModel.value = systemConfig.openrouter_model || "meta/muse-ember-1.1:free";
+      cfgOpenRouterModel.value = systemConfig.openrouter_model || DEFAULT_OPENROUTER_MODEL;
     }
     updateProviderVisibility();
 
@@ -545,9 +553,9 @@ async function saveSystemConfig() {
   const newOrModel = cfgOpenRouterModel ? cfgOpenRouterModel.value.trim() : "";
 
   const payload = {
-    ai_provider: cfgAiProvider ? cfgAiProvider.value : "gemini",
+    ai_provider: cfgAiProvider ? cfgAiProvider.value : "openrouter",
     gemini_model: newModel,
-    openrouter_model: newOrModel || "meta/muse-ember-1.1:free",
+    openrouter_model: newOrModel || DEFAULT_OPENROUTER_MODEL,
     enable_search_grounding: cfgSearchGrounding ? cfgSearchGrounding.checked : true,
   };
   if (cfgEurRate) {
@@ -597,6 +605,26 @@ async function saveSystemConfig() {
   } finally {
     btnSaveSettings.disabled = false;
   }
+}
+
+async function loadPlatforms() {
+  if (typeof api.getPlatforms !== "function") return;
+  try {
+    const specs = await api.getPlatforms();
+    if (!specs || typeof specs !== "object") return;
+    Object.entries(specs).forEach(([id, spec]) => {
+      if (!spec || typeof spec !== "object") return;
+      platformLimits[id] = {
+        title: spec.title_max_len || (platformLimits[id] && platformLimits[id].title),
+        desc: spec.desc_max_len || (platformLimits[id] && platformLimits[id].desc),
+      };
+    });
+    if (ricardoTitle && platformLimits.ricardo.title) ricardoTitle.maxLength = platformLimits.ricardo.title;
+    if (tuttiTitle && platformLimits.tutti.title) tuttiTitle.maxLength = platformLimits.tutti.title;
+    if (tuttiDescription && platformLimits.tutti.desc) tuttiDescription.maxLength = platformLimits.tutti.desc;
+    if (ebayDeTitle && platformLimits.ebay_de.title) ebayDeTitle.maxLength = platformLimits.ebay_de.title;
+    if (kleinanzeigenTitle && platformLimits.kleinanzeigen.title) kleinanzeigenTitle.maxLength = platformLimits.kleinanzeigen.title;
+  } catch (_) {}
 }
 
 async function loadSettings() {
@@ -869,7 +897,7 @@ function populateForm() {
 
   // Ricardo
   ricardoTitle.value = currentDraft.ricardo.title || "";
-  updateCharCounter(ricardoTitle, ricardoTitleCount, 60);
+  updateCharCounter(ricardoTitle, ricardoTitleCount, platformLimits.ricardo.title);
   ricardoCondition.value = currentDraft.ricardo.condition || "gebraucht";
   ricardoStartPrice.value = currentDraft.ricardo.start_price_chf || 1.0;
   ricardoBuyNowPrice.value = currentDraft.ricardo.buynow_price_chf || 10.0;
@@ -877,19 +905,19 @@ function populateForm() {
 
   // Tutti
   tuttiTitle.value = currentDraft.tutti.title || "";
-  updateCharCounter(tuttiTitle, tuttiTitleCount, 60);
+  updateCharCounter(tuttiTitle, tuttiTitleCount, platformLimits.tutti.title);
   tuttiCategory.value = currentDraft.tutti.category_suggestion || "";
   tuttiCondition.value = currentDraft.tutti.condition || "gebraucht";
   tuttiPrice.value = currentDraft.tutti.price_vhb_chf || 10.0;
   tuttiDescription.value = currentDraft.tutti.description || "";
   if (tuttiDescriptionCount) {
-    updateCharCounter(tuttiDescription, tuttiDescriptionCount, 4000);
+    updateCharCounter(tuttiDescription, tuttiDescriptionCount, platformLimits.tutti.desc);
   }
 
   // eBay.de
   if (currentDraft.ebay_de && ebayDeTitle) {
     ebayDeTitle.value = currentDraft.ebay_de.title || "";
-    updateCharCounter(ebayDeTitle, ebayDeTitleCount, 80);
+    updateCharCounter(ebayDeTitle, ebayDeTitleCount, platformLimits.ebay_de.title);
     ebayDeCategory.value = currentDraft.ebay_de.category_suggestion || "";
     ebayDeCondition.value = currentDraft.ebay_de.condition || "gebraucht";
     ebayDeOfferType.value = currentDraft.ebay_de.offer_type || "auction";
@@ -901,7 +929,7 @@ function populateForm() {
   // Kleinanzeigen
   if (currentDraft.kleinanzeigen && kleinanzeigenTitle) {
     kleinanzeigenTitle.value = currentDraft.kleinanzeigen.title || "";
-    updateCharCounter(kleinanzeigenTitle, kleinanzeigenTitleCount, 65);
+    updateCharCounter(kleinanzeigenTitle, kleinanzeigenTitleCount, platformLimits.kleinanzeigen.title);
     kleinanzeigenCategory.value = currentDraft.kleinanzeigen.category_suggestion || "";
     kleinanzeigenCondition.value = currentDraft.kleinanzeigen.condition || "gebraucht";
     kleinanzeigenPrice.value = currentDraft.kleinanzeigen.price_eur || 10.0;
@@ -968,16 +996,16 @@ function setupEventListeners() {
   window.addEventListener("dragover", e => e.preventDefault());
   window.addEventListener("drop", e => e.preventDefault());
 
-  ricardoTitle.oninput = () => updateCharCounter(ricardoTitle, ricardoTitleCount, 60);
-  tuttiTitle.oninput = () => updateCharCounter(tuttiTitle, tuttiTitleCount, 60);
+  ricardoTitle.oninput = () => updateCharCounter(ricardoTitle, ricardoTitleCount, platformLimits.ricardo.title);
+  tuttiTitle.oninput = () => updateCharCounter(tuttiTitle, tuttiTitleCount, platformLimits.tutti.title);
   if (tuttiDescription && tuttiDescriptionCount) {
-    tuttiDescription.oninput = () => updateCharCounter(tuttiDescription, tuttiDescriptionCount, 4000);
+    tuttiDescription.oninput = () => updateCharCounter(tuttiDescription, tuttiDescriptionCount, platformLimits.tutti.desc);
   }
   if (ebayDeTitle) {
-    ebayDeTitle.oninput = () => updateCharCounter(ebayDeTitle, ebayDeTitleCount, 80);
+    ebayDeTitle.oninput = () => updateCharCounter(ebayDeTitle, ebayDeTitleCount, platformLimits.ebay_de.title);
   }
   if (kleinanzeigenTitle) {
-    kleinanzeigenTitle.oninput = () => updateCharCounter(kleinanzeigenTitle, kleinanzeigenTitleCount, 65);
+    kleinanzeigenTitle.oninput = () => updateCharCounter(kleinanzeigenTitle, kleinanzeigenTitleCount, platformLimits.kleinanzeigen.title);
   }
 
   if (btnMobileSidebar) {
@@ -1005,7 +1033,7 @@ function setupEventListeners() {
         systemConfig = await api.updateConfig({
           ai_provider: "openrouter",
           openrouter_api_key: key,
-          openrouter_model: (systemConfig && systemConfig.openrouter_model) || "meta/muse-ember-1.1:free",
+          openrouter_model: (systemConfig && systemConfig.openrouter_model) || DEFAULT_OPENROUTER_MODEL,
         });
         onboardingKeyInput.value = "";
         if (cfgAiProvider) cfgAiProvider.value = systemConfig.ai_provider;

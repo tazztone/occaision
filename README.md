@@ -21,14 +21,15 @@ flowchart TD
 
 Configure a key in `.env` (copied automatically by `make run`), via the inline onboarding banner on first launch, or inside **⚙️ Settings**:
 
-- **OpenRouter (`.env.example` default):**
+- **OpenRouter (default):**
   ```env
   AI_PROVIDER=openrouter
   OPENROUTER_API_KEY=sk-or-v1-...
-  OPENROUTER_MODEL=meta/muse-ember-1.1:free
+  OPENROUTER_MODEL=deepseek/deepseek-flash-latest
+  OPENROUTER_ZDR=true
   ```
-  Get a key at [openrouter.ai/keys](https://openrouter.ai/keys). For `:free` models, enable free-model data policy at [openrouter.ai/settings/privacy](https://openrouter.ai/settings/privacy) (otherwise OpenRouter returns `404 Data Policy`).
-- **Google Gemini (`backend/config.py` default):**
+  Get a key at [openrouter.ai/keys](https://openrouter.ai/keys). `OPENROUTER_ZDR=true` routes requests strictly through Zero Data Retention endpoints (set `false` if using models without ZDR endpoints, such as some `:free` variants, and enable free-model data policy at [openrouter.ai/settings/privacy](https://openrouter.ai/settings/privacy)).
+- **Google Gemini:**
   ```env
   AI_PROVIDER=gemini
   GEMINI_API_KEY=AIzaSy...

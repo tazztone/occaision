@@ -6,11 +6,12 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    ai_provider: str = "gemini"
+    ai_provider: str = "openrouter"
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.8-flash"
     openrouter_api_key: str = ""
-    openrouter_model: str = "meta/muse-ember-1.1:free"
+    openrouter_model: str = "deepseek/deepseek-flash-latest"
+    openrouter_zdr: bool = True
     enable_search_grounding: bool = True
     eur_to_chf_rate: float = 0.94
     rembg_model: str = "u2netp"

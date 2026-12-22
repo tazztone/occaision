@@ -12,8 +12,10 @@ pillow_heif.register_heif_opener()
 
 @pytest.fixture(autouse=True)
 def setup_test_env(monkeypatch):
-    # Isolate tests from developer's local .env without polluting os.environ (preserves env_locked_fields semantics)
+    # Isolate tests from developer's local .env and host AI env vars (preserves env_locked_fields semantics)
     monkeypatch.setitem(Settings.model_config, "env_file", None)
+    for var in ("AI_PROVIDER", "OPENROUTER_API_KEY", "OPENROUTER_MODEL", "OPENROUTER_ZDR", "GEMINI_API_KEY", "GEMINI_MODEL"):
+        monkeypatch.delenv(var, raising=False)
     # Default to False for existing tests that don't pass auth; security tests override with Settings(require_auth=True)
     monkeypatch.setenv("REQUIRE_AUTH", "false")
 

@@ -28,7 +28,8 @@ services:
       - PORT=8000
       - REQUIRE_AUTH=true
       - AI_PROVIDER=${AI_PROVIDER:-openrouter}
-      - OPENROUTER_MODEL=${OPENROUTER_MODEL:-meta/muse-ember-1.1:free}
+      - OPENROUTER_MODEL=${OPENROUTER_MODEL:-deepseek/deepseek-flash-latest}
+      - OPENROUTER_ZDR=${OPENROUTER_ZDR:-true}
       - ALLOWED_HOSTS=${OCCAISION_DOMAIN:-occaision.example.com}
       - ALLOWED_ORIGINS=https://${OCCAISION_DOMAIN:-occaision.example.com}
 

@@ -207,14 +207,13 @@ def create_app(
             except (ValueError, TypeError):
                 pass
 
-    if (
-        "AI_PROVIDER" not in os.environ
-        and "ai_provider" not in (persisted or {})
-        and cfg.openrouter_api_key
-        and cfg.openrouter_api_key != "your_openrouter_api_key_here"
-        and (not cfg.gemini_api_key or cfg.gemini_api_key == "your_google_ai_studio_api_key_here")
-    ):
-        cfg.ai_provider = "openrouter"
+    if "AI_PROVIDER" not in os.environ and "ai_provider" not in (persisted or {}):
+        has_or = bool(cfg.openrouter_api_key and cfg.openrouter_api_key != "your_openrouter_api_key_here")
+        has_gm = bool(cfg.gemini_api_key and cfg.gemini_api_key != "your_google_ai_studio_api_key_here")
+        if has_or and not has_gm:
+            cfg.ai_provider = "openrouter"
+        elif has_gm and not has_or:
+            cfg.ai_provider = "gemini"
 
     configure_logging(cfg.log_level)
     img_svc = image_service or getattr(draft_store or storage_service, "image_service", None) or ImageService(
@@ -233,6 +232,7 @@ def create_app(
         provider=cfg.ai_provider,
         openrouter_api_key=cfg.openrouter_api_key,
         openrouter_model=cfg.openrouter_model,
+        openrouter_zdr=cfg.openrouter_zdr,
     )
 
     @asynccontextmanager
@@ -344,7 +344,7 @@ def create_app(
     @app.get("/api/health")
     @app.get("/health")
     def health():
-        is_or = (cfg.ai_provider or "gemini").lower() == "openrouter"
+        is_or = (cfg.ai_provider or "openrouter").lower() == "openrouter"
         active_key = cfg.openrouter_api_key if is_or else cfg.gemini_api_key
         active_placeholder = "your_openrouter_api_key_here" if is_or else "your_google_ai_studio_api_key_here"
         active_model = cfg.openrouter_model if is_or else cfg.gemini_model
@@ -387,7 +387,7 @@ def create_app(
         env_locked_fields = get_env_locked_fields()
 
         return {
-            "ai_provider": (cfg.ai_provider or "gemini").lower(),
+            "ai_provider": (cfg.ai_provider or "openrouter").lower(),
             "gemini_api_key_configured": has_key,
             "gemini_model": cfg.gemini_model,
             "openrouter_api_key_configured": has_or_key,

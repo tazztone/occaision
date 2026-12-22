@@ -9,7 +9,7 @@
 ## Identity & Neutral Branding
 
 - Canonical name: **`OccAIsion`** (slug: `occaision`, extension artifact: `dist/occaision.zip`, container: `occaision`).
-- Keep third-party marketplace names (Tutti, Ricardo, eBay, Kleinanzeigen, Idealo, Toppreise, Digitec, Galaxus) out of UI text, manifest metadata, package names, and build artifacts. Confine them to scrapers, URL routes, DOM selectors, and docs.
+- Keep third-party marketplace names (Tutti, Ricardo, eBay, Kleinanzeigen, Idealo, Toppreise, Digitec, Galaxus) out of app/extension/package/artifact identity (manifest metadata, package names, build artifacts, title/logo). Allowed in destination tabs, platform cards, verification links, scrapers, URL routes, DOM selectors, and docs.
 - Version source of truth: `backend.__version__ = "1.1.0"`. Keep `backend/main.py` and `extension/manifest.json` aligned with it.
 
 ## Architecture & Extension Boundaries

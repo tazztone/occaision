@@ -34,6 +34,11 @@ const api = {
       return parseResponse(res, "Failed to load config");
     },
 
+    async getPlatforms() {
+      const res = await fetch("/api/platforms");
+      return parseResponse(res, "Failed to load platforms");
+    },
+
     async updateConfig(payload) {
       const res = await fetch("/api/config", {
         method: "POST",
