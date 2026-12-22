@@ -190,3 +190,35 @@ def test_restore_prunes_stale_image_folders(tmp_path: Path):
     assert not (data_b / "images" / d_stale.id).exists()
     assert (data_b / "images" / d_a.id).exists()
 
+
+def test_restore_rejects_symlink_entry(tmp_path: Path):
+    import stat
+
+    import pytest
+
+    symlink_zip = tmp_path / "symlink.zip"
+    with zipfile.ZipFile(symlink_zip, "w") as zf:
+        zi = zipfile.ZipInfo("images/link.jpg")
+        zi.create_system = 3  # Unix
+        zi.external_attr = (stat.S_IFLNK | 0o777) << 16
+        zf.writestr(zi, "/etc/passwd")
+
+    store = DraftStore(data_dir=tmp_path / "data")
+    with pytest.raises(ValueError, match="Symlink"):
+        store.restore_backup_archive(symlink_zip)
+
+
+def test_restore_rejects_uncompressed_size_bomb(tmp_path: Path, monkeypatch):
+    import pytest
+
+    import backend.storage as b_storage
+
+    monkeypatch.setattr(b_storage, "MAX_BACKUP_UNCOMPRESSED_SIZE", 1024)
+    bomb_zip = tmp_path / "bomb.zip"
+    with zipfile.ZipFile(bomb_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("drafts.json", b"x" * 4096)
+
+    store = DraftStore(data_dir=tmp_path / "data")
+    with pytest.raises(ValueError, match="Sicherheitslimit"):
+        store.restore_backup_archive(bomb_zip)
+

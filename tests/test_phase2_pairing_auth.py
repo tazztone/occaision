@@ -196,3 +196,38 @@ def test_pairing_codes_capacity_and_pruning(temp_data_dir: Path, monkeypatch):
     assert res_latest.status_code == 200
     assert res_latest.json()["token"] == auth_token
 
+
+def test_pairing_accepts_opt_in_saas_origins(temp_data_dir: Path):
+    test_settings = Settings(
+        data_dir=temp_data_dir,
+        require_auth=True,
+        allowed_hosts="occaision.example.com",
+        allowed_origins="https://occaision.example.com",
+    )
+    app = create_app(
+        settings=test_settings,
+        storage_service=StorageService(data_dir=temp_data_dir),
+        image_service=ImageService(data_dir=temp_data_dir),
+    )
+    auth_token = (temp_data_dir / "auth_token.txt").read_text(encoding="utf-8").strip()
+
+    dashboard_client = TestClient(app)
+    dashboard_client.cookies.set("occaision_token", auth_token)
+    pin = dashboard_client.post("/api/auth/pairing-code", headers={"Host": "occaision.example.com"}).json()["pairing_code"]
+
+    ext_client = TestClient(app)
+    res_ok = ext_client.post(
+        "/api/auth/pair",
+        headers={"Host": "occaision.example.com", "Origin": "https://occaision.example.com"},
+        json={"pairing_code": pin},
+    )
+    assert res_ok.status_code == 200
+    assert res_ok.json()["token"] == auth_token
+
+    res_bad = ext_client.post(
+        "/api/auth/pair",
+        headers={"Host": "occaision.example.com", "Origin": "https://evil.example.com"},
+        json={"pairing_code": "123456"},
+    )
+    assert res_bad.status_code == 403
+

@@ -70,7 +70,7 @@ def is_trusted_origin(
     return False
 
 
-def register_middleware(app: FastAPI, cfg: Settings, auth_token: str) -> None:
+def register_middleware(app: FastAPI, cfg: Settings, auth_token: str) -> tuple[set[str], set[str]]:
     allowed_hosts_set = parse_allowed_hosts(cfg.allowed_hosts)
     allowed_origins_list = parse_allowed_origins(cfg.allowed_origins)
     for loopback_origin in (f"http://127.0.0.1:{cfg.port}", f"http://localhost:{cfg.port}"):
@@ -180,6 +180,8 @@ def register_middleware(app: FastAPI, cfg: Settings, auth_token: str) -> None:
                 "img-src 'self' data: blob:; "
                 "style-src 'self' 'unsafe-inline'; "
                 "script-src 'self'; "
-                "connect-src 'self' http://127.0.0.1:8000 http://localhost:8000;"
+                f"connect-src 'self' http://127.0.0.1:{cfg.port} http://localhost:{cfg.port};"
             )
         return response
+
+    return allowed_hosts_set, allowed_origins_set

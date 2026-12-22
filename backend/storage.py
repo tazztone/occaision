@@ -2,6 +2,7 @@ import hashlib
 import json
 import shutil
 import sqlite3
+import stat
 import tempfile
 import threading
 import uuid
@@ -27,6 +28,8 @@ logger = get_logger("occaision.storage")
 
 MAX_FILE_SIZE = 25 * 1024 * 1024  # 25 MB
 MAX_FILES_PER_BATCH = 15
+MAX_BACKUP_UNCOMPRESSED_SIZE = 1024 * 1024 * 1024  # 1 GB
+MAX_BACKUP_ENTRIES = 10_000
 
 
 class StorageError(Exception):
@@ -682,8 +685,15 @@ class DraftStore:
         staging_dir.mkdir(parents=True, exist_ok=True)
 
         try:
+            staging_root = staging_dir.resolve()
             with zipfile.ZipFile(archive_path, "r") as zf:
-                for info in zf.infolist():
+                infos = zf.infolist()
+                if len(infos) > MAX_BACKUP_ENTRIES:
+                    raise ValueError(
+                        f"Backup-Archiv enthält zu viele Einträge ({len(infos)} > {MAX_BACKUP_ENTRIES})."
+                    )
+                total_extracted = 0
+                for info in infos:
                     name = info.filename
                     if name.startswith("/") or "\\" in name or ".." in name.split("/"):
                         raise PathTraversalError(f"Gefährlicher Pfad im Backup-Archiv gefunden: {name!r}")
@@ -694,8 +704,24 @@ class DraftStore:
                         or name.startswith("images/")
                     ):
                         raise ValueError(f"Unerwarteter Dateipfad im Archiv: {name}")
+                    if stat.S_ISLNK(info.external_attr >> 16):
+                        raise ValueError(f"Symlink im Backup-Archiv nicht erlaubt: {name!r}")
+                    if info.is_dir():
+                        continue
 
-                zf.extractall(staging_dir)
+                    dest_file = (staging_dir / name).resolve()
+                    if not dest_file.is_relative_to(staging_root):
+                        raise PathTraversalError(f"Gefährlicher Pfad im Backup-Archiv gefunden: {name!r}")
+                    dest_file.parent.mkdir(parents=True, exist_ok=True)
+                    with zf.open(info, "r") as src, open(dest_file, "wb") as dst:
+                        while True:
+                            chunk = src.read(64 * 1024)
+                            if not chunk:
+                                break
+                            total_extracted += len(chunk)
+                            if total_extracted > MAX_BACKUP_UNCOMPRESSED_SIZE:
+                                raise ValueError("Entpacktes Backup-Archiv überschreitet das Sicherheitslimit.")
+                            dst.write(chunk)
 
             manifest_file = staging_dir / "manifest.json"
             if not manifest_file.exists():
@@ -710,7 +736,11 @@ class DraftStore:
                 raise ValueError(f"Nicht unterstütztes Backup-Format: {manifest.get('format')}")
 
             for rel_path, expected_hash in manifest.get("files", {}).items():
-                target_file = staging_dir / rel_path
+                if rel_path.startswith("/") or "\\" in rel_path or ".." in rel_path.split("/"):
+                    raise PathTraversalError(f"Gefährlicher Pfad im Backup-Manifest: {rel_path!r}")
+                target_file = (staging_dir / rel_path).resolve()
+                if not target_file.is_relative_to(staging_root):
+                    raise PathTraversalError(f"Gefährlicher Pfad im Backup-Manifest: {rel_path!r}")
                 if not target_file.exists():
                     raise ValueError(f"Datei '{rel_path}' aus Manifest nicht im Archiv gefunden.")
                 computed_hash = self._hash_file_streaming(target_file)

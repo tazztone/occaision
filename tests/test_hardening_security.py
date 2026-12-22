@@ -282,13 +282,63 @@ def test_durable_config_persistence_and_read_only_get(temp_data_dir: Path):
 
 def test_config_reports_env_locked_fields(temp_data_dir: Path, monkeypatch):
     monkeypatch.setenv("GEMINI_MODEL", "env-locked-model")
-    test_settings = Settings(data_dir=temp_data_dir, require_auth=False, gemini_model="env-locked-model")
+    monkeypatch.setenv("ENABLE_SEARCH_GROUNDING", "false")
+    test_settings = Settings(
+        data_dir=temp_data_dir,
+        require_auth=False,
+        gemini_model="env-locked-model",
+        enable_search_grounding=False,
+    )
     app = create_app(settings=test_settings)
     client = TestClient(app)
 
     res = client.get("/api/config")
     assert res.status_code == 200
     assert "gemini_model" in res.json()["env_locked_fields"]
+
+    # POST /api/config must ignore env-locked fields while still persisting unlocked keys
+    res_post = client.post(
+        "/api/config",
+        json={
+            "gemini_model": "override-attempt",
+            "enable_search_grounding": True,
+            "gemini_api_key": "AIzaSyUnlockedKey123456",
+        },
+    )
+    assert res_post.status_code == 200
+    body = res_post.json()
+    assert body["gemini_model"] == "env-locked-model"
+    assert body["enable_search_grounding"] is False
+    assert body["gemini_api_key_configured"] is True
+
+    saved = json.loads((temp_data_dir / "config.json").read_text(encoding="utf-8"))
+    assert "gemini_model" not in saved
+    assert "enable_search_grounding" not in saved
+    assert saved["gemini_api_key"] == "AIzaSyUnlockedKey123456"
+
+
+def test_csp_connect_src_uses_configured_port(temp_data_dir: Path):
+    app = create_app(settings=Settings(data_dir=temp_data_dir, require_auth=False, port=9123))
+    client = TestClient(app)
+    res = client.get("/")
+    csp = res.headers.get("Content-Security-Policy", "")
+    assert "http://127.0.0.1:9123" in csp
+    assert "http://localhost:9123" in csp
+    assert "http://127.0.0.1:8000" not in csp
+
+
+def test_health_and_config_agree_on_short_api_key(temp_data_dir: Path):
+    app = create_app(
+        settings=Settings(
+            data_dir=temp_data_dir,
+            require_auth=False,
+            ai_provider="gemini",
+            gemini_api_key="short-key",
+        )
+    )
+    client = TestClient(app)
+    assert client.get("/api/health").json()["api_key_configured"] is False
+    assert client.get("/api/config").json()["gemini_api_key_configured"] is False
 
 
 def test_empty_price_sources_preserved_and_has_extension_prices_semantics(temp_data_dir: Path):

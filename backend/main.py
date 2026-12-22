@@ -118,6 +118,19 @@ ENV_CONFIG_MAP = {
 }
 
 
+def get_env_locked_fields() -> List[str]:
+    return [
+        field_name
+        for env_key, field_name in ENV_CONFIG_MAP.items()
+        if env_key in os.environ
+    ]
+
+
+def is_api_key_configured(key: Optional[str], placeholder: str) -> bool:
+    cleaned = (key or "").strip()
+    return bool(cleaned and cleaned != placeholder and len(cleaned) > 15)
+
+
 class CreateDraftRequest(BaseModel):
     user_notes: str = ""
     identified_product: str = ""
@@ -258,7 +271,7 @@ def create_app(
             image_semaphores[loop] = sem
         return sem
 
-    register_middleware(app, cfg, auth_token)
+    allowed_hosts_set, allowed_origins_set = register_middleware(app, cfg, auth_token)
 
     @app.exception_handler(StorageCorruptedError)
     def handle_storage_corrupted(request: Request, exc: StorageCorruptedError):
@@ -292,7 +305,7 @@ def create_app(
     @app.post("/api/auth/pair")
     def pair_extension(request: Request, body: Optional[PairRequest] = None):
         origin = request.headers.get("origin")
-        if not is_trusted_origin(origin):
+        if not is_trusted_origin(origin, allowed_hosts_set, allowed_origins_set):
             raise HTTPException(status_code=403, detail="Untrusted origin")
 
         # 1. If already authenticated via session cookie or bearer token, pairing succeeds immediately
@@ -333,16 +346,13 @@ def create_app(
     def health():
         is_or = (cfg.ai_provider or "gemini").lower() == "openrouter"
         active_key = cfg.openrouter_api_key if is_or else cfg.gemini_api_key
+        active_placeholder = "your_openrouter_api_key_here" if is_or else "your_google_ai_studio_api_key_here"
         active_model = cfg.openrouter_model if is_or else cfg.gemini_model
         return {
             "status": "ok",
             "provider": "openrouter" if is_or else "gemini",
             "model": active_model,
-            "api_key_configured": bool(
-                active_key
-                and active_key.strip()
-                and active_key.strip() not in ("your_google_ai_studio_api_key_here", "your_openrouter_api_key_here")
-            ),
+            "api_key_configured": is_api_key_configured(active_key, active_placeholder),
             "data_dir_writable": os.access(cfg.data_dir, os.W_OK),
             "version": __version__,
         }
@@ -359,22 +369,14 @@ def create_app(
     @app.get("/api/config")
     def get_system_config():
         key = cfg.gemini_api_key or ""
-        has_key = bool(
-            key
-            and key != "your_google_ai_studio_api_key_here"
-            and len(key.strip()) > 15
-        )
+        has_key = is_api_key_configured(key, "your_google_ai_studio_api_key_here")
         masked = ""
         if has_key:
             clean_key = key.strip()
             masked = f"{clean_key[:4]}...{clean_key[-4:]}"
 
         or_key = cfg.openrouter_api_key or ""
-        has_or_key = bool(
-            or_key
-            and or_key != "your_openrouter_api_key_here"
-            and len(or_key.strip()) > 15
-        )
+        has_or_key = is_api_key_configured(or_key, "your_openrouter_api_key_here")
         masked_or = ""
         if has_or_key:
             clean_or = or_key.strip()
@@ -382,11 +384,7 @@ def create_app(
 
         available_models = ai_svc.get_cached_or_fallback_models()
         openrouter_models = ai_svc.get_openrouter_models()
-        env_locked_fields = [
-            field_name
-            for env_key, field_name in ENV_CONFIG_MAP.items()
-            if env_key in os.environ
-        ]
+        env_locked_fields = get_env_locked_fields()
 
         return {
             "ai_provider": (cfg.ai_provider or "gemini").lower(),
@@ -413,46 +411,48 @@ def create_app(
 
     @app.post("/api/config")
     def update_system_config(body: UpdateSystemConfigRequest):
+        # Skip env-locked fields so UI payloads (e.g. onboarding banner) still save unlocked keys
+        locked = set(get_env_locked_fields())
         persisted_updates = {}
-        if body.ai_provider:
+        if body.ai_provider and "ai_provider" not in locked:
             prov = body.ai_provider.strip().lower()
             if prov in ("gemini", "openrouter"):
                 cfg.ai_provider = prov
                 ai_svc.provider = prov
                 persisted_updates["ai_provider"] = prov
 
-        if body.gemini_model:
+        if body.gemini_model and "gemini_model" not in locked:
             cfg.gemini_model = body.gemini_model
             ai_svc.model_name = body.gemini_model
             persisted_updates["gemini_model"] = cfg.gemini_model
 
-        if body.openrouter_model:
+        if body.openrouter_model and "openrouter_model" not in locked:
             cfg.openrouter_model = body.openrouter_model.strip()
             ai_svc.openrouter_model = cfg.openrouter_model
             persisted_updates["openrouter_model"] = cfg.openrouter_model
 
-        if body.openrouter_api_key is not None and body.openrouter_api_key.strip():
+        if body.openrouter_api_key is not None and body.openrouter_api_key.strip() and "openrouter_api_key" not in locked:
             new_or_key = body.openrouter_api_key.strip()
             cfg.openrouter_api_key = new_or_key
             ai_svc.set_openrouter_api_key(new_or_key, model_name=cfg.openrouter_model)
             persisted_updates["openrouter_api_key"] = new_or_key
 
-        if body.enable_search_grounding is not None:
+        if body.enable_search_grounding is not None and "enable_search_grounding" not in locked:
             cfg.enable_search_grounding = body.enable_search_grounding
-            ai_svc.enable_search_grounding = body.enable_search_grounding
+            ai_svc.enable_search_grounding = cfg.enable_search_grounding
             persisted_updates["enable_search_grounding"] = cfg.enable_search_grounding
 
-        if body.gemini_api_key is not None and body.gemini_api_key.strip():
+        if body.gemini_api_key is not None and body.gemini_api_key.strip() and "gemini_api_key" not in locked:
             new_key = body.gemini_api_key.strip()
             cfg.gemini_api_key = new_key
             ai_svc.set_api_key(new_key, model_name=cfg.gemini_model)
             persisted_updates["gemini_api_key"] = new_key
-            if "gemini_model" not in persisted_updates:
+            if "gemini_model" not in persisted_updates and "gemini_model" not in locked:
                 persisted_updates["gemini_model"] = cfg.gemini_model
-            if "enable_search_grounding" not in persisted_updates:
+            if "enable_search_grounding" not in persisted_updates and "enable_search_grounding" not in locked:
                 persisted_updates["enable_search_grounding"] = cfg.enable_search_grounding
 
-        if body.eur_to_chf_rate is not None and body.eur_to_chf_rate > 0:
+        if body.eur_to_chf_rate is not None and body.eur_to_chf_rate > 0 and "eur_to_chf_rate" not in locked:
             cfg.eur_to_chf_rate = round(float(body.eur_to_chf_rate), 4)
             ai_svc.eur_to_chf = cfg.eur_to_chf_rate
             persisted_updates["eur_to_chf_rate"] = cfg.eur_to_chf_rate
