@@ -1633,6 +1633,39 @@ def test_extension_trust_boundaries_and_base64_via_node():
     assert res.returncode == 0, f"Trust boundary test failed: {res.stderr}"
 
 
+def test_shared_page_extractor_is_self_contained_and_deduplicated():
+    manifest = json.loads(Path("extension/manifest.json").read_text(encoding="utf-8"))
+    assert "lib/page_extractor.js" in manifest["background"]["scripts"]
+    assert "lib/page_extractor.js" in manifest["content_scripts"][0]["js"]
+
+    bg_src = Path("extension/background.js").read_text(encoding="utf-8")
+    ct_src = Path("extension/content.js").read_text(encoding="utf-8")
+    assert "sr-detailedPriceInfo__price" not in bg_src
+    assert "sr-detailedPriceInfo__price" not in ct_src
+    assert "func: extractPageData" in bg_src
+    assert "sendResponse(extractPageData())" in ct_src
+
+    node_script = """
+    const { extractPageData } = require('./extension/lib/page_extractor.js');
+    // Simulate executeScript serialization: evaluate fn.toString() with only DOM globals
+    const serialized = extractPageData.toString();
+    const document = {
+      documentElement: { outerHTML: '<html></html>' },
+      body: { innerText: '' },
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    };
+    const location = { href: 'https://www.ricardo.ch/de/s/test' };
+    const result = new Function('document', 'location', 'return (' + serialized + ')()')(document, location);
+    for (const k of ['html', 'currentUrl', 'priceNodes', 'idealoCards', 'toppreiseCards', 'digitecCards', 'ricardoCards', 'tuttiCards']) {
+      if (!(k in result)) throw new Error('Missing key: ' + k);
+    }
+    if (result.currentUrl !== location.href) throw new Error('currentUrl mismatch');
+    """
+    res = subprocess.run(["node", "-e", node_script], check=False, capture_output=True, text=True)
+    assert res.returncode == 0, f"page_extractor self-contained test failed: {res.stderr}"
+
+
 
 
 

@@ -24,6 +24,7 @@
   "background": {
     "scripts": [
       "lib/price_parser.js",
+      "lib/page_extractor.js",
       "scrapers/ebay.js",
       "scrapers/kleinanzeigen.js",
       "scrapers/ricardo.js",
@@ -45,6 +46,7 @@
         "*://*.kleinanzeigen.de/*"
       ],
       "js": [
+        "lib/page_extractor.js",
         "autofill/dom.js",
         "autofill/platforms.js",
         "autofill/ricardo.js",
