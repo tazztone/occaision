@@ -1,24 +1,36 @@
-# OccAIsion Development Guidelines
+# OccAIsion Agent Guidelines
 
-Context: [`DEVELOPMENT.md`](DEVELOPMENT.md) (setup, builds, testing), [`REQUIREMENTS.md`](REQUIREMENTS.md) (features, user flows), [`IMPLEMENTATION_PLAN.md`](IMPLEMENTATION_PLAN.md) (data models, scraping schema).
+## Context Pointers
 
-## Project Identity & Neutral Branding (Strict Invariant)
+- [`ARCHITECTURE.md`](ARCHITECTURE.md): system topology, module seams, SQLite storage, auth/CORS/CSP, extension scraper/autofill, `make` commands, tests, and CI/CD.
+- [`GLOSSARY.md`](GLOSSARY.md): canonical domain terms and `_Avoid_` synonyms — consult when naming models, API fields, or UI labels.
+- [`README.md`](README.md): user quick starts, AI provider setup, and workflows — update when changing `.env.example` defaults or user-facing behavior.
 
-- Canonical project name: **`OccAIsion`** (slug: `occaision`, artifact: `dist/occaision.zip`, container: `occaision`).
-- Maintain neutral user-facing branding: exclude third-party marketplace names (Tutti, Ricardo, eBay, Kleinanzeigen, Idealo, Toppreise, Digitec, Galaxus) from UI text, manifest metadata, package names, and build artifacts. Confine them strictly to internal scrapers, URL routes, and DOM selectors.
-- Version source of truth: `backend.__version__ = "1.1.0"`. `main.py` and `manifest.json` align with this version.
+## Identity & Neutral Branding
+
+- Canonical name: **`OccAIsion`** (slug: `occaision`, extension artifact: `dist/occaision.zip`, container: `occaision`).
+- Keep third-party marketplace names (Tutti, Ricardo, eBay, Kleinanzeigen, Idealo, Toppreise, Digitec, Galaxus) out of UI text, manifest metadata, package names, and build artifacts. Confine them to scrapers, URL routes, DOM selectors, and docs.
+- Version source of truth: `backend.__version__ = "1.1.0"`. Keep `backend/main.py` and `extension/manifest.json` aligned with it.
 
 ## Architecture & Extension Boundaries
 
-- Route all content-script backend requests through `extension/background.js` message proxy (`browser.runtime.sendMessage`). Host page CSP/CORS blocks direct `fetch` to `127.0.0.1:8000` from `content.js`.
-- Preserve Node.js test compatibility: maintain the `module.exports` conditional export block at the bottom of `extension/background.js` for `tests/test_phase4_extension.py`.
+- Proxy all content-script backend calls through `extension/background.js` (`browser.runtime.sendMessage`). Host page CSP/CORS blocks direct `fetch` from `extension/content.js` to `127.0.0.1:8000`.
+- Keep zero-bundler JS modules (`extension/lib/`, `extension/scrapers/`, `extension/autofill/`, `frontend/*.js`) registered in `extension/manifest.json`, `frontend/index.html`, and `scripts/build_extension.sh`.
+- Preserve the Node.js `require()` loader and `module.exports` blocks in `extension/background.js` and `extension/content.js` for `tests/test_phase4_extension.py`.
+- Keep the Smart-Panel isolated inside Shadow DOM (`#occaision-panel-host`), and preserve `isDashboardSender` and `ALLOWED_EXTERNAL_IMAGE_HOSTS` guards in `extension/background.js`.
+- Keep `docker-compose.yml` loopback-only (`127.0.0.1:8000`). Enable external hosting strictly via `docker-compose.saas.yml` and opt-in `ALLOWED_HOSTS` / `ALLOWED_ORIGINS`.
 
-## Data Sanitization & Localization Invariants
+## Data, Sanitization & Localization Invariants
 
-- Strip EXIF/GPS metadata on image upload. Clamp AI-bound images to <= 1024x1024 px (`create_ai_input_variant`).
-- Swiss vs German orthography: Swiss fields (`tutti_*`, `ricardo_*`, general) must replace `ß` with `ss` and use `SWISS_LEGAL_DISCLAIMER`. German fields (`ebay_de_*`, `kleinanzeigen_*`) retain `ß` and use `GERMAN_LEGAL_DISCLAIMER`.
+- Persist drafts and settings in SQLite WAL (`data/occaision.db`) via `DraftStore`. Preserve the `StorageService = DraftStore` alias and optimistic `revision` checks.
+- Strip EXIF/GPS metadata on image upload. Clamp AI-bound images to ≤ 1024×1024 px (`create_ai_input_variant`).
+- `backend/platforms.py` is the single source of truth for platform limits, orthography, and legal disclaimers:
+  - Swiss fields (`tutti_*`, `ricardo_*`, general): replace `ß` with `ss` and ensure `SWISS_LEGAL_DISCLAIMER`.
+  - German fields (`ebay_de_*`, `kleinanzeigen_*`): retain `ß` and ensure `GERMAN_LEGAL_DISCLAIMER`.
+- Keep strict CSP (`script-src 'self'`) and safe DOM APIs (`createElement`, `textContent`, `replaceChildren`).
 
-## Testing & Integrity Invariants
+## Testing & Integrity
 
-- Isolate all tests with `tmp_path` or `monkeypatch`. Never write to `./data/` during tests or invoke live external APIs.
-- Keep test integrity intact: fix production code rather than weakening assertions, relaxing bounds, or skipping failed tests.
+- Isolate all tests with `tmp_path` or `monkeypatch`. Keep tests off `./data/` and live external APIs.
+- Fix production code rather than weakening assertions, relaxing bounds, or skipping failing tests.
+- Run `make check` before committing code changes.
