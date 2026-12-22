@@ -6,7 +6,7 @@ help:
 	@echo "  make check            - Run all checks (lint + automated tests)"
 	@echo "  make test             - Run automated pytest suite via scripts/test.sh"
 	@echo "  make lint             - Run ruff linter and JS syntax checks via scripts/lint.sh"
-	@echo "  make test-extension   - Build extension package for verification"
+	@echo "  make test-extension   - Run extension tests and build dist/occaision.zip"
 	@echo "  make build-extension  - Build Firefox WebExtension (dist/occaision.zip)"
 	@echo "  make build-docker     - Build Docker image (occaision:latest)"
 
@@ -22,6 +22,7 @@ lint:
 	@bash scripts/lint.sh
 
 test-extension:
+	@bash scripts/test.sh tests/test_phase4_extension.py
 	@bash scripts/build_extension.sh
 
 build-extension:

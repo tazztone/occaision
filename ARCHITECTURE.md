@@ -135,14 +135,15 @@ Loaded in order by `index.html`: `api.js` → `toast.js` → `gallery.js` → `s
 ## 5. Development, Testing & Release
 
 ### Prerequisites & Commands
-- Python 3.11+, Node.js 18+ (required for extension JS syntax/DOM tests), optional Dev Container (`.devcontainer/`, wrapper `./scripts/agy-container.sh`).
+- Python 3.11+, Node.js 22+ (required for `web-ext@10` MV3 linting; JS syntax/DOM tests also work on 18+), optional Dev Container (`.devcontainer/`, wrapper `./scripts/agy-container.sh`).
 - Setup: `python3 -m venv .venv && source .venv/bin/activate && pip install -r requirements-dev.txt && cp .env.example .env`.
 - `Makefile` targets:
   - `make run` — runs `scripts/start.sh` (creates `.env` from `.env.example`, auto-picks free port if busy, starts `uvicorn`).
   - `make lint` — runs `ruff check backend tests` and `node -c` on all JS files in `extension/` and `frontend/`.
   - `make test` — runs `pytest` via `scripts/test.sh` (auto-detects `.venv`).
   - `make check` — runs `lint` then `test`.
-  - `make build-extension` / `make test-extension` — zips `manifest.json background.js content.js panel.css lib scrapers autofill` into `dist/occaision.zip`.
+  - `make test-extension` — runs `tests/test_phase4_extension.py`, then builds `dist/occaision.zip`.
+  - `make build-extension` — zips `manifest.json background.js content.js panel.css lib scrapers autofill` into `dist/occaision.zip`.
   - `make build-docker` — builds `occaision:latest` via `scripts/build_docker.sh`.
 
 ### Test Suite (11 Files)
@@ -162,8 +163,9 @@ Loaded in order by `index.html`: `api.js` → `toast.js` → `gallery.js` → `s
 | `test_e2e_tutti_simulation.py` | End-to-end Tutti workflow simulation across backend and extension scripts. |
 
 ### CI/CD Workflows
-- `.github/workflows/ci.yml`: runs on push/PR to `main` — `make check`, `scripts/build_extension.sh` (asserts `dist/occaision.zip`), and `docker build -t occaision:test .`.
-- `.github/workflows/release.yml`: runs on tag `v*` or `workflow_dispatch` — `make check`, builds versioned `dist/occaision.zip`, builds/exports `dist/occaision-docker.tar.gz`, pushes `ghcr.io/<owner>/occaision:<tag>`, and attaches both archives to a GitHub Release.
+- `.github/workflows/ci.yml`: runs on push/PR to `main` (Node 22) — `make check`, `scripts/build_extension.sh` (asserts `dist/occaision.zip`), `npx --yes web-ext@10 lint --source-dir extension`, and `docker build -t occaision:test .`.
+- `.github/workflows/release.yml`: runs on tag `v*` or `workflow_dispatch` (Node 22) — `make check`, `npx --yes web-ext@10 lint --source-dir extension`, builds versioned `dist/occaision.zip`, builds/exports `dist/occaision-docker.tar.gz`, pushes `ghcr.io/<owner>/occaision:<tag>`, and attaches both archives to a GitHub Release.
+- Firefox MV3 validation & debugging: `scripts/lint.sh` runs `web-ext lint --source-dir extension` automatically when `web-ext` is in `PATH` (optional local install: `npm i -g web-ext@10`, keeping offline `make check` fast); for interactive real-Firefox debugging, configure `@mozilla/firefox-mcp` with `--firefox-path` pointing at a native Firefox binary (when `/usr/bin/firefox` is unavailable/stubbed), an isolated `--profile-path`, and call `install_extension` (`type: "path"`, `path: "<repo>/extension"`).
 
 ## 6. Future Milestones (Post-S1)
 

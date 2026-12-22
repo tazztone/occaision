@@ -33,3 +33,11 @@ if command -v node &>/dev/null; then
 else
     echo "⚠️ Warning: 'node' not found in PATH; skipping JS syntax checks." >&2
 fi
+
+if command -v web-ext &>/dev/null; then
+    echo "🔍 Running web-ext lint on extension/..."
+    web-ext lint --source-dir "$WORKSPACE_DIR/extension"
+    echo "✅ web-ext lint passed."
+else
+    echo "ℹ️ Info: 'web-ext' not found in PATH; skipping MV3 lint (optional: npm i -g web-ext@10)." >&2
+fi

@@ -33,14 +33,18 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements-dev.txt
 
-      - name: Set up Node.js 18
+      - name: Set up Node.js 22
         uses: actions/setup-node@v4
         with:
-          node-version: '18'
+          node-version: '22'
 
       - name: Run All Checks (Lint & Test)
         run: |
           make check
+
+      - name: Lint Firefox MV3 Extension (web-ext)
+        run: |
+          npx --yes web-ext@10 lint --source-dir extension
 
   build-and-release:
     name: Build & Publish Release
